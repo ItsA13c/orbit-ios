@@ -149,16 +149,19 @@ jobs:
           TODAY=$(date -u +%Y-%m-%d)
           DL_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Orbit-unsigned.ipa"
           python3 - "$VER" "$TODAY" "$IPA_SIZE" "$DL_URL" <<'PY'
-          import json, sys
+          import json, re, sys
           from pathlib import Path
           ver, today, size, url = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+          proj = Path("project.yml").read_text(encoding="utf-8")
+          m = re.search(r'CURRENT_PROJECT_VERSION:\s*"(\d+)"', proj)
+          build_ver = m.group(1) if m else "1"
           p = Path("source.json")
           data = json.loads(p.read_text(encoding="utf-8"))
           versions = data["apps"][0]["versions"]
           versions = [v for v in versions if v.get("version") != ver]
           versions.insert(0, {
               "version": ver,
-              "buildVersion": "1",
+              "buildVersion": build_ver,
               "date": today,
               "localizedDescription": f"Orbit {ver} unsigned generic iOS release.",
               "downloadURL": url,
@@ -174,6 +177,6 @@ jobs:
           git checkout main
           git add source.json
           if ! git diff --cached --quiet; then
-            git commit -m "Update AltStore source.json for $TAG"
+            git commit -m "Update AltStore source.json for $TAG [skip ci]"
             git push origin main
           fi

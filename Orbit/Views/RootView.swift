@@ -87,9 +87,9 @@ struct RootView: View {
                     }
                 } label: {
                     Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15.5, weight: .semibold))
                         .foregroundStyle(OrbitColors.primaryText(scheme))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 38, height: 38)
                         .orbitGlassCircle()
                 }
                 .buttonStyle(.plain)
@@ -110,19 +110,19 @@ struct RootView: View {
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(OrbitColors.secondaryText(scheme))
                         }
-                        Text(store.selectedModelId)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(OrbitColors.primaryText(scheme))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(OrbitColors.secondaryText(scheme))
-                    }
-                    .padding(.horizontal, 13)
-                    .frame(height: 40)
-                    .frame(maxWidth: 218)
-                    .orbitGlass(cornerRadius: 20)
+                    Text(store.selectedModelId)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(OrbitColors.secondaryText(scheme))
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .frame(maxWidth: 228)
+                .orbitGlass(cornerRadius: 19)
                 }
                 .buttonStyle(.plain)
 
@@ -134,9 +134,9 @@ struct RootView: View {
                         store.activeSheet = .chatSettings
                     } label: {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 15.5, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(OrbitColors.primaryText(scheme))
-                            .frame(width: 40, height: 40)
+                            .frame(width: 38, height: 38)
                             .orbitGlassCircle()
                     }
                     .buttonStyle(.plain)
@@ -146,9 +146,9 @@ struct RootView: View {
                             store.startNewChat()
                         } label: {
                             Image(systemName: "plus")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(size: 15.5, weight: .semibold))
                                 .foregroundStyle(OrbitColors.primaryText(scheme))
-                                .frame(width: 40, height: 40)
+                                .frame(width: 38, height: 38)
                                 .orbitGlassCircle()
                         }
                         .buttonStyle(.plain)
@@ -193,28 +193,29 @@ struct RootView: View {
     @ViewBuilder
     private var chatContent: some View {
         if let conv = store.currentConversation, !conv.messages.isEmpty {
-            let visible = conv.messages.filter { $0.role == .user || $0.role == .assistant }
-            let lastAssistantId = visible.last(where: { $0.role == .assistant })?.id
+            let items = displayItems(from: conv.messages, isStreaming: store.isStreaming)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         Color.clear.frame(height: 54)
-                        ForEach(visible) { msg in
-                            MessageRowView(
-                                message: msg,
-                                isLastAssistant: msg.id == lastAssistantId,
-                                isStreaming: store.isStreaming && msg.id == lastAssistantId
-                            )
-                            .id(msg.id)
+                        ForEach(items) { item in
+                            switch item {
+                            case .user(let msg):
+                                MessageRowView(message: msg)
+                                    .id(msg.id)
+                            case .assistant(let turn):
+                                AssistantTurnView(turn: turn)
+                                    .id(turn.id)
+                            }
                         }
                         Color.clear
-                            .frame(height: 140)
+                            .frame(height: 150)
                             .id("orbit-bottom")
                     }
                     .padding(.horizontal, 16)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: visible.last?.content) { _, _ in
+                .onChange(of: conv.messages.last?.content) { _, _ in
                     if store.isStreaming {
                         proxy.scrollTo("orbit-bottom", anchor: .bottom)
                     }
@@ -315,30 +316,6 @@ struct RootView: View {
                                 .background(Circle().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
                                 .overlay(Circle().strokeBorder(OrbitColors.border(scheme), lineWidth: 0.6))
                         }
-
-                        let mcpActive = store.settings.globalMCPEnabled && store.activeMCPServerCount > 0 && (store.currentConversation?.mcpEnabled ?? true)
-                        Button {
-                            composerFocused = false
-                            store.activeSheet = .mcpServers
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(mcpActive ? OrbitColors.green : OrbitColors.tertiaryText(scheme))
-                                    .frame(width: 6, height: 6)
-                                Text(mcpActive ? "MCP · \(store.activeMCPServerCount)" : "MCP off")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(mcpActive ? OrbitColors.green : OrbitColors.secondaryText(scheme))
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(
-                                Capsule().fill(mcpActive ? OrbitColors.green.opacity(0.11) : (scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05)))
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(mcpActive ? OrbitColors.green.opacity(0.32) : OrbitColors.border(scheme), lineWidth: 0.7)
-                            )
-                        }
-                        .buttonStyle(.plain)
                     }
 
                     Spacer()
@@ -392,16 +369,85 @@ struct RootView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
         }
-        .background(
-            LinearGradient(
-                colors: [.clear, OrbitColors.bg(scheme).opacity(0.72), OrbitColors.bg(scheme)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 150)
-            .allowsHitTesting(false),
-            alignment: .bottom
-        )
+        .background(alignment: .bottom) {
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.clear, OrbitColors.bg(scheme).opacity(0.86), OrbitColors.bg(scheme)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 112)
+                OrbitColors.bg(scheme)
+                    .frame(height: 54)
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private enum DisplayItem: Identifiable {
+        case user(ChatMessage)
+        case assistant(AssistantTurn)
+
+        var id: UUID {
+            switch self {
+            case .user(let m): return m.id
+            case .assistant(let t): return t.id
+            }
+        }
+    }
+
+    private func displayItems(from messages: [ChatMessage], isStreaming: Bool) -> [DisplayItem] {
+        var out: [DisplayItem] = []
+        var reasoningParts: [String] = []
+        var toolCalls: [ToolCallRecord] = []
+        var contentParts: [String] = []
+        var lastStats: GenerationStats?
+        var turnId: UUID?
+
+        func flushAssistant(isLast: Bool) {
+            guard let id = turnId else { return }
+            let reasoning = reasoningParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let content = contentParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            out.append(.assistant(AssistantTurn(
+                id: id,
+                reasoning: reasoning.isEmpty ? nil : reasoning,
+                toolCalls: toolCalls,
+                content: content,
+                stats: lastStats,
+                isLastAssistant: isLast,
+                isStreaming: isLast && isStreaming
+            )))
+            reasoningParts.removeAll()
+            toolCalls.removeAll()
+            contentParts.removeAll()
+            lastStats = nil
+            turnId = nil
+        }
+
+        for msg in messages {
+            switch msg.role {
+            case .user:
+                flushAssistant(isLast: false)
+                out.append(.user(msg))
+            case .assistant:
+                if turnId == nil { turnId = msg.id }
+                if let r = msg.reasoning, !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    reasoningParts.append(r)
+                }
+                if let tcs = msg.toolCalls {
+                    toolCalls.append(contentsOf: tcs)
+                }
+                if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    contentParts.append(msg.content)
+                }
+                if let s = msg.stats { lastStats = s }
+            case .tool, .system:
+                continue
+            }
+        }
+        flushAssistant(isLast: true)
+        return out
     }
 
     private func suggestionChip(_ title: String) -> some View {

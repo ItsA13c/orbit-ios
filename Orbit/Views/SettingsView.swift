@@ -95,7 +95,7 @@ struct SettingsView: View {
                         iconCard(bg: AnyShapeStyle(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)), fg: .white, label: "Tinted")
                     }
 
-                    Text("Orbit · v0.1.0")
+                    Text("Orbit · v0.1.1")
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)

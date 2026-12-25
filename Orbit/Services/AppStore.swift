@@ -694,7 +694,7 @@ A final short two-sentence closing paragraph showcasing Orbit's clean OLED typog
                             serverName: "Strata Docs",
                             toolName: "search_docs",
                             argumentsJSON: "{\n  \"query\": \"gemma4 --kv int8 Q8_KV\"\n}",
-                            resultText: "docs/Q8_KV.md — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale). cos(attend, attend_int8) = 0.99995.",
+                            resultText: "docs/Q8_KV.md (https://github.com/simplexai-labs/PolyStrata/blob/main/docs/Q8_KV.md) — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale). cos(attend, attend_int8) = 0.99995.",
                             isError: false,
                             durationMs: 142
                         )

@@ -1,28 +1,29 @@
 import SwiftUI
 import UIKit
 
+struct ExtractedSource: Identifiable, Hashable {
+    var id: String { url }
+    var title: String
+    var domain: String
+    var url: String
+}
+
+struct AssistantTurn: Identifiable {
+    var id: UUID
+    var reasoning: String?
+    var toolCalls: [ToolCallRecord]
+    var content: String
+    var stats: GenerationStats?
+    var isLastAssistant: Bool
+    var isStreaming: Bool
+}
+
 struct MessageRowView: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
     let message: ChatMessage
-    let isLastAssistant: Bool
-    let isStreaming: Bool
-
-    @State private var showThought = false
-    @State private var copied = false
 
     var body: some View {
-        switch message.role {
-        case .user:
-            userBubble
-        case .assistant:
-            assistantBlock
-        case .tool, .system:
-            EmptyView()
-        }
-    }
-
-    private var userBubble: some View {
         HStack {
             Spacer(minLength: 52)
             VStack(alignment: .trailing, spacing: 8) {
@@ -58,194 +59,383 @@ struct MessageRowView: View {
             }
         }
     }
+}
 
-    private var assistantBlock: some View {
+struct AssistantTurnView: View {
+    @Environment(\.colorScheme) private var scheme
+    @EnvironmentObject private var store: AppStore
+    let turn: AssistantTurn
+
+    @State private var expanded = false
+    @State private var showSources = false
+    @State private var copied = false
+
+    private var hasReasoning: Bool {
+        !(turn.reasoning ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasActivity: Bool {
+        hasReasoning || !turn.toolCalls.isEmpty
+    }
+
+    private var anyToolRunning: Bool {
+        turn.toolCalls.contains { !$0.isCompleted }
+    }
+
+    private var sources: [ExtractedSource] {
+        extractSources(from: turn.toolCalls)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let reasoning = message.reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) { showThought.toggle() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text("Thought process")
-                                .font(.system(size: 13, weight: .medium))
-                            Image(systemName: showThought ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .foregroundStyle(OrbitColors.secondaryText(scheme))
-                    }
-                    .buttonStyle(.plain)
-
-                    if showThought {
-                        HStack(alignment: .top, spacing: 0) {
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(OrbitColors.border(scheme).opacity(1.8))
-                                .frame(width: 2)
-                            OrbitMarkdownView(text: reasoning, muted: true)
-                                .padding(.leading, 12)
-                        }
-                    }
-                }
+            if hasActivity {
+                activityDisclosure
             }
 
-            if let calls = message.toolCalls, !calls.isEmpty {
-                VStack(spacing: 7) {
-                    ForEach(calls) { tc in
-                        ToolCallCardView(record: tc)
-                    }
-                }
-            }
-
-            if !message.content.isEmpty {
-                OrbitMarkdownView(text: message.content)
+            if !turn.content.isEmpty {
+                OrbitMarkdownView(text: turn.content)
                     .textSelection(.enabled)
-            } else if isStreaming {
-                HStack(spacing: 5) {
+            } else if turn.isStreaming && !anyToolRunning {
+                HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Thinking…")
+                    Text(hasReasoning ? "Thinking…" : "Responding…")
                         .font(.system(size: 13))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                 }
                 .padding(.vertical, 2)
             }
 
-            if !isStreaming && (!message.content.isEmpty || message.stats != nil) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 14) {
-                        Button {
-                            let av = UIActivityViewController(activityItems: [message.content], applicationActivities: nil)
-                            UIApplication.shared.connectedScenes
-                                .compactMap { $0 as? UIWindowScene }
-                                .first?.windows.first?.rootViewController?
-                                .present(av, animated: true)
-                        } label: {
-                            Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 13.5))
-                        }
-
-                        Button {
-                            UIPasteboard.general.string = message.content
-                            copied = true
-                            Task {
-                                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                                copied = false
-                            }
-                        } label: {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 13))
-                        }
-
-                        if isLastAssistant {
-                            Button {
-                                store.regenerateLast()
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 13))
-                            }
-                        }
-                    }
-                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                    .buttonStyle(.plain)
-
-                    if store.settings.showTokenStats, let stats = message.stats {
-                        Text(stats.formatted)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                            .monospacedDigit()
-                    }
-                }
-                .padding(.top, 2)
+            if !turn.isStreaming && (!turn.content.isEmpty || turn.stats != nil || !sources.isEmpty) {
+                footerRow
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: $showSources) {
+            SourcesSheetView(sources: sources)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
     }
-}
 
-struct ToolCallCardView: View {
-    @Environment(\.colorScheme) private var scheme
-    let record: ToolCallRecord
-    @State private var expanded = false
+    // MARK: - Claude-style single minimal inline activity line
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private var activityDisclosure: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+                withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 9) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(badgeColor.opacity(0.16))
-                            .frame(width: 24, height: 24)
-                        if !record.isCompleted {
-                            ProgressView().controlSize(.mini).tint(badgeColor)
-                        } else {
-                            Image(systemName: record.isError ? "exclamationmark.triangle" : "checkmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(badgeColor)
-                        }
+                HStack(spacing: 7) {
+                    if anyToolRunning {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(OrbitColors.secondaryText(scheme))
+                    } else if !turn.toolCalls.isEmpty {
+                        Image(systemName: turn.toolCalls.contains(where: { $0.isError }) ? "exclamationmark.circle" : "globe")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(turn.toolCalls.contains(where: { $0.isError }) ? OrbitColors.red : OrbitColors.secondaryText(scheme))
                     }
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 4) {
-                            Text(record.toolName)
-                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(OrbitColors.primaryText(scheme))
-                            Text("· \(record.serverName)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                        }
-                        Text(statusText)
-                            .font(.system(size: 11))
+
+                    Text(activitySummary)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(OrbitColors.secondaryText(scheme))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let dur = totalDurationLabel {
+                        Text(dur)
+                            .font(.system(size: 12.5))
                             .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                            .monospacedDigit()
                     }
-                    Spacer()
+
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if expanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    Rectangle().fill(OrbitColors.border(scheme).opacity(0.7)).frame(height: 0.6)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Arguments")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                        Text(record.argumentsJSON)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(OrbitColors.secondaryText(scheme))
-                            .textSelection(.enabled)
-                        if let res = record.resultText {
-                            Text("Result")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                                .padding(.top, 2)
-                            Text(String(res.prefix(1200)))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(record.isError ? OrbitColors.red : OrbitColors.secondaryText(scheme))
-                                .textSelection(.enabled)
+                HStack(alignment: .top, spacing: 0) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(OrbitColors.border(scheme).opacity(1.6))
+                        .frame(width: 2)
+                        .padding(.vertical, 2)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let reasoning = turn.reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            OrbitMarkdownView(text: reasoning, muted: true)
+                        }
+                        ForEach(turn.toolCalls) { tc in
+                            InlineToolStepView(record: tc)
                         }
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.bottom, 10)
+                    .padding(.leading, 12)
+                }
+                .padding(.bottom, 2)
+            }
+        }
+    }
+
+    private var activitySummary: String {
+        if let active = turn.toolCalls.last(where: { !$0.isCompleted }) {
+            return "Using \(active.serverName): \(humanToolName(active.toolName))"
+        }
+        if !turn.toolCalls.isEmpty {
+            let servers = Array(NSOrderedSet(array: turn.toolCalls.map { $0.serverName })) as? [String] ?? []
+            let actions = Array(NSOrderedSet(array: turn.toolCalls.map { pastTenseAction($0.toolName) })) as? [String] ?? []
+            let serverPart = servers.first.map { "Used \($0)" } ?? "Used tools"
+            let actionPart = actions.prefix(2).joined(separator: ", ")
+            return actionPart.isEmpty ? serverPart : "\(serverPart), \(actionPart)"
+        }
+        return "Thought process"
+    }
+
+    private var totalDurationLabel: String? {
+        let total = turn.toolCalls.compactMap { $0.durationMs }.reduce(0, +)
+        guard total > 0 else { return nil }
+        if total >= 1000 {
+            return String(format: "%.1fs", Double(total) / 1000.0)
+        }
+        return "\(total)ms"
+    }
+
+    private func humanToolName(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    private func pastTenseAction(_ raw: String) -> String {
+        let low = raw.lowercased()
+        if low.contains("web_search") || low.contains("search") { return "searched the web" }
+        if low.contains("fetch") || low.contains("read") || low.contains("get") { return "read pages" }
+        if low.contains("write") || low.contains("save") || low.contains("create") { return "updated notes" }
+        return raw.replacingOccurrences(of: "_", with: " ")
+    }
+
+    // MARK: - Footer (Actions + Sources stack + Token stats)
+
+    private var footerRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 14) {
+                Button {
+                    let av = UIActivityViewController(activityItems: [turn.content], applicationActivities: nil)
+                    UIApplication.shared.connectedScenes
+                        .compactMap { $0 as? UIWindowScene }
+                        .first?.windows.first?.rootViewController?
+                        .present(av, animated: true)
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 13.5))
+                }
+
+                Button {
+                    UIPasteboard.general.string = turn.content
+                    copied = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        copied = false
+                    }
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13))
+                }
+
+                if turn.isLastAssistant {
+                    Button {
+                        store.regenerateLast()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13))
+                    }
+                }
+
+                if !sources.isEmpty {
+                    Spacer(minLength: 8)
+                    Button {
+                        showSources = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            HStack(spacing: -6) {
+                                ForEach(Array(sources.prefix(3).enumerated()), id: \.element.id) { _, src in
+                                    Text(String(src.domain.prefix(1)).uppercased())
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                                        .frame(width: 18, height: 18)
+                                        .background(Circle().fill(OrbitColors.surfaceElevated(scheme)))
+                                        .overlay(Circle().strokeBorder(OrbitColors.bg(scheme), lineWidth: 1.5))
+                                }
+                            }
+                            Text("\(sources.count) \(sources.count == 1 ? "source" : "sources")")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(OrbitColors.secondaryText(scheme))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+            .buttonStyle(.plain)
+
+            if store.settings.showTokenStats, let stats = turn.stats {
+                Text(stats.formatted)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                    .monospacedDigit()
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func extractSources(from calls: [ToolCallRecord]) -> [ExtractedSource] {
+        var seen = Set<String>()
+        var out: [ExtractedSource] = []
+        guard let regex = try? NSRegularExpression(pattern: "https?://[^\\s\"'\\)\\]>]+", options: []) else { return out }
+        for call in calls {
+            guard let text = call.resultText else { continue }
+            let ns = text as NSString
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                var urlStr = ns.substring(with: match.range)
+                while urlStr.hasSuffix(".") || urlStr.hasSuffix(",") || urlStr.hasSuffix(";") { urlStr.removeLast() }
+                guard !seen.contains(urlStr), let url = URL(string: urlStr), let host = url.host else { continue }
+                seen.insert(urlStr)
+                let cleanDomain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                let pathLabel = url.lastPathComponent.isEmpty || url.lastPathComponent == "/" ? cleanDomain : url.lastPathComponent.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+                out.append(ExtractedSource(title: pathLabel, domain: cleanDomain, url: urlStr))
+                if out.count >= 40 { return out }
+            }
+        }
+        return out
+    }
+}
+
+private struct InlineToolStepView: View {
+    @Environment(\.colorScheme) private var scheme
+    let record: ToolCallRecord
+    @State private var showDetail = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.14)) { showDetail.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    if !record.isCompleted {
+                        ProgressView().controlSize(.mini).tint(OrbitColors.secondaryText(scheme))
+                    } else {
+                        Image(systemName: record.isError ? "xmark.circle" : "magnifyingglass")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(record.isError ? OrbitColors.red : OrbitColors.tertiaryText(scheme))
+                    }
+                    Text(stepLabel)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(OrbitColors.secondaryText(scheme))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                    if let ms = record.durationMs {
+                        Text("\(ms) ms")
+                            .font(.system(size: 11))
+                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                            .monospacedDigit()
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showDetail {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(record.argumentsJSON)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                        .textSelection(.enabled)
+                    if let res = record.resultText {
+                        Text(String(res.prefix(900)))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(record.isError ? OrbitColors.red : OrbitColors.secondaryText(scheme))
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.top, 2)
+                .padding(.leading, 18)
+            }
+        }
+    }
+
+    private var stepLabel: String {
+        if let data = record.argumentsJSON.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            if let q = obj["query"] as? String ?? obj["objective"] as? String {
+                return "\(record.toolName): \(q)"
+            }
+            if let qs = obj["search_queries"] as? [String], let first = qs.first {
+                return "\(record.toolName): \(first)"
+            }
+            if let u = obj["url"] as? String {
+                return "\(record.toolName): \(u)"
+            }
+        }
+        return "\(record.serverName) · \(record.toolName)"
+    }
+}
+
+private struct SourcesSheetView: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    let sources: [ExtractedSource]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(sources.enumerated()), id: \.element.id) { idx, src in
+                        if let link = URL(string: src.url) {
+                            Link(destination: link) {
+                                HStack(spacing: 11) {
+                                    Text(String(src.domain.prefix(1)).uppercased())
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                                        .frame(width: 28, height: 28)
+                                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(OrbitColors.surfaceElevated(scheme)))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(src.title)
+                                            .font(.system(size: 14, weight: .medium))
+                                            .foregroundStyle(OrbitColors.primaryText(scheme))
+                                            .lineLimit(1)
+                                        Text(src.domain)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                            }
+                            if idx < sources.count - 1 {
+                                Rectangle().fill(OrbitColors.border(scheme).opacity(0.6)).frame(height: 0.6)
+                            }
+                        }
+                    }
+                }
+                .orbitCard(cornerRadius: 16)
+                .padding(16)
+            }
+            .background(OrbitColors.bg(scheme).ignoresSafeArea())
+            .navigationTitle("Sources (\(sources.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
                 }
             }
         }
-        .orbitCard(cornerRadius: 14)
-    }
-
-    private var badgeColor: Color {
-        if !record.isCompleted { return OrbitColors.accent }
-        return record.isError ? OrbitColors.red : OrbitColors.green
-    }
-
-    private var statusText: String {
-        if !record.isCompleted { return "Running…" }
-        if record.isError { return "Failed" }
-        if let ms = record.durationMs { return "Completed · \(ms) ms" }
-        return "Completed"
     }
 }
