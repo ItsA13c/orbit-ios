@@ -171,6 +171,7 @@ struct AppSettings: Codable, Equatable {
     var theme: ThemeMode = .dark
     var showTokenStats: Bool = true
     var defaultSystemPrompt: String = ""
+    var injectDateContext: Bool = true
     var defaultThinkingLevel: ThinkingLevel = .none
     var temperature: Double = 0.7
     var topP: Double = 0.95
@@ -179,4 +180,22 @@ struct AppSettings: Codable, Equatable {
     var maxToolRounds: Int = 6
     var selectedProviderId: UUID?
     var selectedModelId: String?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        theme = try c.decodeIfPresent(ThemeMode.self, forKey: .theme) ?? .dark
+        showTokenStats = try c.decodeIfPresent(Bool.self, forKey: .showTokenStats) ?? true
+        defaultSystemPrompt = try c.decodeIfPresent(String.self, forKey: .defaultSystemPrompt) ?? ""
+        injectDateContext = try c.decodeIfPresent(Bool.self, forKey: .injectDateContext) ?? true
+        defaultThinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .defaultThinkingLevel) ?? .none
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
+        topP = try c.decodeIfPresent(Double.self, forKey: .topP) ?? 0.95
+        maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? 4096
+        globalMCPEnabled = try c.decodeIfPresent(Bool.self, forKey: .globalMCPEnabled) ?? true
+        maxToolRounds = try c.decodeIfPresent(Int.self, forKey: .maxToolRounds) ?? 6
+        selectedProviderId = try c.decodeIfPresent(UUID.self, forKey: .selectedProviderId)
+        selectedModelId = try c.decodeIfPresent(String.self, forKey: .selectedModelId)
+    }
 }

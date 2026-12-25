@@ -95,7 +95,7 @@ struct SettingsView: View {
                         iconCard(bg: AnyShapeStyle(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)), fg: .white, label: "Tinted")
                     }
 
-                    Text("Orbit · v0.1.3")
+                    Text("Orbit · v0.1.4")
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)
@@ -198,10 +198,34 @@ struct InferenceDefaultsView: View {
                         }
                         .pickerStyle(.menu)
                     }
+                    Toggle(isOn: $store.settings.injectDateContext) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Inject date & time").font(.system(size: 14.5, weight: .medium))
+                            Text("Frozen at chat start to preserve KV cache")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                        }
+                    }
+                    .tint(OrbitColors.green)
                 }
                 .padding(14)
                 .orbitCard(cornerRadius: 16)
                 .onChange(of: store.settings) { _, _ in store.save() }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Default system prompt")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(OrbitColors.secondaryText(scheme))
+                        .padding(.horizontal, 4)
+                    TextEditor(text: $store.settings.defaultSystemPrompt)
+                        .scrollContentBackground(.hidden)
+                        .font(.system(size: 14))
+                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                        .frame(minHeight: 110)
+                        .padding(10)
+                        .orbitCard(cornerRadius: 14)
+                }
+                .onChange(of: store.settings.defaultSystemPrompt) { _, _ in store.save() }
             }
             .padding(16)
         }

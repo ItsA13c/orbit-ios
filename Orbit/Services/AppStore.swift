@@ -544,9 +544,29 @@ final class AppStore: ObservableObject {
 
     private func buildOpenAIMessages(conversation: Conversation) -> [[String: Any]] {
         var out: [[String: Any]] = []
+        var systemParts: [String] = []
+        if settings.injectDateContext {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a zzz"
+            let stamp = df.string(from: conversation.createdAt)
+            let hasTools = settings.globalMCPEnabled && conversation.mcpEnabled && !allEnabledMCPTools.isEmpty
+            if hasTools {
+                systemParts.append(
+                    "Current date and time: \(stamp). Treat this date as authoritative; do not dismiss dates on or before today as future, fictional, or simulated. When asked about current events, recent releases, or anything that may have changed, call the available search/tool functions first and trust their dated results."
+                )
+            } else {
+                systemParts.append(
+                    "Current date and time: \(stamp). Treat this date as authoritative; do not dismiss dates on or before today as future, fictional, or simulated."
+                )
+            }
+        }
         let sys = conversation.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !sys.isEmpty {
-            out.append(["role": "system", "content": sys])
+            systemParts.append(sys)
+        }
+        if !systemParts.isEmpty {
+            out.append(["role": "system", "content": systemParts.joined(separator: "\n\n")])
         }
         for msg in conversation.messages {
             switch msg.role {
