@@ -20,6 +20,67 @@ struct RootView: View {
             // Main chat area
             ZStack {
                 chatContent
+
+                // Full-bleed top & bottom frosted blur + OLED fade scrims
+                VStack(spacing: 0) {
+                    ZStack {
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .white, location: 0.0),
+                                        .init(color: .white, location: 0.56),
+                                        .init(color: .clear, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        LinearGradient(
+                            stops: [
+                                .init(color: OrbitColors.bg(scheme).opacity(0.96), location: 0.0),
+                                .init(color: OrbitColors.bg(scheme).opacity(0.82), location: 0.52),
+                                .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .frame(height: 150)
+
+                    Spacer()
+
+                    ZStack {
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .white, location: 0.36),
+                                        .init(color: .white, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        LinearGradient(
+                            stops: [
+                                .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 0.0),
+                                .init(color: OrbitColors.bg(scheme).opacity(0.84), location: 0.44),
+                                .init(color: OrbitColors.bg(scheme), location: 0.72),
+                                .init(color: OrbitColors.bg(scheme), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .frame(height: 200)
+                }
+                .ignoresSafeArea(edges: .vertical)
+                .allowsHitTesting(false)
+
                 floatingTopBar
                 bottomDock
             }
@@ -408,20 +469,6 @@ struct RootView: View {
             .orbitGlass(cornerRadius: 26)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
-        }
-        .background(alignment: .bottom) {
-            VStack(spacing: 0) {
-                LinearGradient(
-                    colors: [.clear, OrbitColors.bg(scheme).opacity(0.92), OrbitColors.bg(scheme)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 112)
-                OrbitColors.bg(scheme)
-                    .frame(height: 110)
-            }
-            .offset(y: 44)
-            .allowsHitTesting(false)
         }
     }
 
