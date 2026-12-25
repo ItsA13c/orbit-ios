@@ -47,6 +47,7 @@ final class AppStore: ObservableObject {
     private let chatClient = ChatClient()
     private let mcpClient = MCPClient()
     private var streamTask: Task<Void, Never>?
+    private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
 
     let isDemoMode: Bool
 
@@ -350,11 +351,13 @@ final class AppStore: ObservableObject {
         let thinking = conversations[cIdx].thinkingLevel
 
         isStreaming = true
+        beginStreamBackgroundTask()
         streamTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 self.isStreaming = false
                 self.streamTask = nil
+                self.endStreamBackgroundTask()
                 self.save()
             }
 
@@ -493,6 +496,33 @@ final class AppStore: ObservableObject {
         streamTask?.cancel()
         streamTask = nil
         isStreaming = false
+        endStreamBackgroundTask()
+    }
+
+    func handleScenePhase(_ phase: ScenePhase) {
+        if phase == .background || phase == .inactive {
+            save()
+            if isStreaming && backgroundTaskId == .invalid {
+                beginStreamBackgroundTask()
+            }
+        }
+    }
+
+    private func beginStreamBackgroundTask() {
+        endStreamBackgroundTask()
+        backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "cc.itsa13c.orbit.stream") { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.save()
+                self.endStreamBackgroundTask()
+            }
+        }
+    }
+
+    private func endStreamBackgroundTask() {
+        guard backgroundTaskId != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskId)
+        backgroundTaskId = .invalid
     }
 
     private func updateToolRecord(convId: UUID, msgId: UUID, recordIdx: Int, text: String, isError: Bool, durationMs: Int) {

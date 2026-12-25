@@ -41,6 +41,7 @@ final class ChatClient {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 180
         cfg.timeoutIntervalForResource = 600
+        cfg.waitsForConnectivity = true
         self.session = URLSession(configuration: cfg)
     }
 
