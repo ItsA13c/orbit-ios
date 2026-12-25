@@ -259,11 +259,7 @@ struct AssistantTurnView: View {
                         HStack(spacing: 6) {
                             HStack(spacing: -6) {
                                 ForEach(Array(sources.prefix(3).enumerated()), id: \.element.id) { _, src in
-                                    Text(String(src.domain.prefix(1)).uppercased())
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(OrbitColors.primaryText(scheme))
-                                        .frame(width: 18, height: 18)
-                                        .background(Circle().fill(OrbitColors.surfaceElevated(scheme)))
+                                    SourceFaviconView(domain: src.domain, size: 18)
                                         .overlay(Circle().strokeBorder(OrbitColors.bg(scheme), lineWidth: 1.5))
                                 }
                             }
@@ -397,11 +393,7 @@ private struct SourcesSheetView: View {
                         if let link = URL(string: src.url) {
                             Link(destination: link) {
                                 HStack(spacing: 11) {
-                                    Text(String(src.domain.prefix(1)).uppercased())
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(OrbitColors.primaryText(scheme))
-                                        .frame(width: 28, height: 28)
-                                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(OrbitColors.surfaceElevated(scheme)))
+                                    SourceFaviconView(domain: src.domain, size: 28, isRoundedRect: true)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(src.title)
                                             .font(.system(size: 14, weight: .medium))
@@ -437,5 +429,52 @@ private struct SourcesSheetView: View {
                 }
             }
         }
+    }
+}
+
+private struct SourceFaviconView: View {
+    @Environment(\.colorScheme) private var scheme
+    let domain: String
+    var size: CGFloat = 18
+    var isRoundedRect: Bool = false
+
+    private var faviconURL: URL? {
+        guard let encoded = domain.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        return URL(string: "https://www.google.com/s2/favicons?domain=\(encoded)&sz=64")
+    }
+
+    var body: some View {
+        let content = Group {
+            if let url = faviconURL {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    default:
+                        fallback
+                    }
+                }
+            } else {
+                fallback
+            }
+        }
+        .frame(width: size, height: size)
+        .background(OrbitColors.surfaceElevated(scheme))
+
+        if isRoundedRect {
+            content.clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+        } else {
+            content.clipShape(Circle())
+        }
+    }
+
+    private var fallback: some View {
+        Text(String(domain.prefix(1)).uppercased())
+            .font(.system(size: max(9, size * 0.48), weight: .bold))
+            .foregroundStyle(OrbitColors.primaryText(scheme))
+            .frame(width: size, height: size)
+            .background(OrbitColors.surfaceElevated(scheme))
     }
 }
