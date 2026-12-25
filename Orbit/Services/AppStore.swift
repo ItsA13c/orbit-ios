@@ -387,11 +387,13 @@ final class AppStore: ObservableObject {
                 self.conversations[idx].messages.append(placeholder)
                 let msgId = placeholder.id
 
+                let modelCtx = provider.cachedModels.first(where: { $0.id == modelId })?.contextLength
                 do {
                     let result = try await self.chatClient.streamCompletion(
                         provider: provider,
                         apiKey: apiKey,
                         model: modelId,
+                        modelContextLength: modelCtx,
                         messages: payloadMessages,
                         tools: openAITools,
                         settings: self.settings,

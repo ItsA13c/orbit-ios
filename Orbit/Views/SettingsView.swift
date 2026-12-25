@@ -95,7 +95,7 @@ struct SettingsView: View {
                         iconCard(bg: AnyShapeStyle(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)), fg: .white, label: "Tinted")
                     }
 
-                    Text("Orbit · v0.1.4")
+                    Text("Orbit · v0.1.5")
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)
@@ -178,15 +178,20 @@ struct InferenceDefaultsView: View {
                 VStack(spacing: 12) {
                     sliderRow("Temperature", value: $store.settings.temperature, range: 0...2, format: "%.2f")
                     sliderRow("Top P", value: $store.settings.topP, range: 0.05...1, format: "%.2f")
-                    HStack {
-                        Text("Max tokens").font(.system(size: 14.5, weight: .medium))
-                        Spacer()
-                        Stepper("\(store.settings.maxTokens)", value: $store.settings.maxTokens, in: 256...32768, step: 256)
-                            .labelsHidden()
-                        Text("\(store.settings.maxTokens)")
-                            .font(.system(size: 14, design: .monospaced))
-                            .foregroundStyle(OrbitColors.secondaryText(scheme))
-                            .frame(width: 60, alignment: .trailing)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("Fallback max tokens").font(.system(size: 14.5, weight: .medium))
+                            Spacer()
+                            Stepper("\(store.settings.maxTokens)", value: $store.settings.maxTokens, in: 256...32768, step: 256)
+                                .labelsHidden()
+                            Text("\(store.settings.maxTokens)")
+                                .font(.system(size: 14, design: .monospaced))
+                                .foregroundStyle(OrbitColors.secondaryText(scheme))
+                                .frame(width: 60, alignment: .trailing)
+                        }
+                        Text("When a model reports a context window, Orbit sends that as max_tokens and lets the server clamp it.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
                     }
                     HStack {
                         Text("Default thinking").font(.system(size: 14.5, weight: .medium))

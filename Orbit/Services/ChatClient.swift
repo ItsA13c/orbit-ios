@@ -81,6 +81,7 @@ final class ChatClient {
         provider: ProviderConfig,
         apiKey: String?,
         model: String,
+        modelContextLength: Int?,
         messages: [[String: Any]],
         tools: [[String: Any]],
         settings: AppSettings,
@@ -96,6 +97,13 @@ final class ChatClient {
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
 
+        let effectiveMaxTokens: Int
+        if let ctx = modelContextLength, ctx > 0 {
+            effectiveMaxTokens = ctx
+        } else {
+            effectiveMaxTokens = settings.maxTokens
+        }
+
         var body: [String: Any] = [
             "model": model,
             "messages": messages,
@@ -103,7 +111,7 @@ final class ChatClient {
             "stream_options": ["include_usage": true],
             "temperature": settings.temperature,
             "top_p": settings.topP,
-            "max_tokens": settings.maxTokens,
+            "max_tokens": effectiveMaxTokens,
             "reasoning_effort": thinkingLevel.rawValue
         ]
         if !tools.isEmpty {
