@@ -14,4 +14,10 @@ Minimal OLED-dark SwiftUI chat client for OpenAI-compatible servers (like Strata
 
 ## Build & Sideload
 Unsigned generic iOS builds (`Orbit-unsigned.ipa`) are produced automatically via GitHub Actions on `macos-15` and published to **Releases**.
-Sideload with AltStore, SideStore, TrollStore, or Sideloadly.
+
+### AltStore / SideStore Source
+Add this source URL in AltStore or SideStore (updated automatically on every release):
+```text
+https://raw.githubusercontent.com/ItsA13c/orbit-ios/main/source.json
+```
+Or download `Orbit-unsigned.ipa` directly from Releases and sideload with TrollStore / Sideloadly.

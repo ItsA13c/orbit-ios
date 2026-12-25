@@ -1,0 +1,42 @@
+{
+  "name": "Orbit",
+  "subtitle": "Minimal OLED AI chat client with remote MCP",
+  "description": "Official AltStore / SideStore source for Orbit — an OLED-dark SwiftUI chat client for OpenAI-compatible servers (Strata / PolyStrata) with remote Streamable HTTP & SSE MCP support.",
+  "identifier": "cc.itsa13c.orbit.source",
+  "sourceURL": "https://raw.githubusercontent.com/ItsA13c/orbit-ios/main/source.json",
+  "website": "https://github.com/ItsA13c/orbit-ios",
+  "iconURL": "https://raw.githubusercontent.com/ItsA13c/orbit-ios/main/Orbit/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark.png",
+  "tintColor": "#4F8EF7",
+  "apps": [
+    {
+      "name": "Orbit",
+      "bundleIdentifier": "cc.itsa13c.orbit",
+      "developerName": "ItsA13c",
+      "subtitle": "OLED chat client with remote MCP",
+      "localizedDescription": "Minimal OLED-dark SwiftUI chat client for OpenAI-compatible endpoints (Strata / PolyStrata) with thinking disclosures, rich Markdown/math/code rendering, and remote Streamable HTTP & SSE MCP tool support.",
+      "iconURL": "https://raw.githubusercontent.com/ItsA13c/orbit-ios/main/Orbit/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark.png",
+      "tintColor": "#4F8EF7",
+      "category": "productivity",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-12-25",
+          "localizedDescription": "Initial v0.1.0 release with OLED frosted-glass UI, SSE streaming, thinking disclosure, Markdown/math/code highlighting, Keychain secrets, and remote Streamable HTTP & SSE MCP.",
+          "downloadURL": "https://github.com/ItsA13c/orbit-ios/releases/download/v0.1.0/Orbit-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSMicrophoneUsageDescription": "Orbit uses the microphone for optional voice dictation.",
+          "NSSpeechRecognitionUsageDescription": "Orbit converts speech to text when you tap the mic button.",
+          "NSPhotoLibraryUsageDescription": "Orbit lets you attach images to send to vision-capable models."
+        }
+      }
+    }
+  ],
+  "news": []
+}
