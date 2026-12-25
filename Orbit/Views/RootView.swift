@@ -10,23 +10,12 @@ struct RootView: View {
     @State private var pendingPhotos: [PhotosPickerItem] = []
     @State private var pendingAttachments: [ImageAttachment] = []
     @State private var showScrollToBottom = false
+    @State private var autoFollow = true
     @FocusState private var composerFocused: Bool
 
     var body: some View {
         ZStack(alignment: .leading) {
             OrbitColors.bg(scheme).ignoresSafeArea()
-
-            // Subtle ambient glow for frosted glass contrast
-            VStack {
-                RadialGradient(
-                    colors: [OrbitColors.accent.opacity(scheme == .dark ? 0.11 : 0.06), .clear],
-                    center: .top, startRadius: 10, endRadius: 280
-                )
-                .frame(height: 220)
-                Spacer()
-            }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
 
             // Main chat area
             ZStack {
@@ -194,34 +183,85 @@ struct RootView: View {
     private var chatContent: some View {
         if let conv = store.currentConversation, !conv.messages.isEmpty {
             let items = displayItems(from: conv.messages, isStreaming: store.isStreaming)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        Color.clear.frame(height: 54)
-                        ForEach(items) { item in
-                            switch item {
-                            case .user(let msg):
-                                MessageRowView(message: msg)
-                                    .id(msg.id)
-                            case .assistant(let turn):
-                                AssistantTurnView(turn: turn)
-                                    .id(turn.id)
+            GeometryReader { outerGeo in
+                ScrollViewReader { proxy in
+                    ZStack(alignment: .bottom) {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 18) {
+                                Color.clear.frame(height: 54)
+                                ForEach(items) { item in
+                                    switch item {
+                                    case .user(let msg):
+                                        MessageRowView(message: msg)
+                                            .id(msg.id)
+                                    case .assistant(let turn):
+                                        AssistantTurnView(turn: turn)
+                                            .id(turn.id)
+                                    }
+                                }
+                                Color.clear
+                                    .frame(height: 150)
+                                    .id("orbit-bottom")
+                                    .background(
+                                        GeometryReader { geo in
+                                            Color.clear.preference(
+                                                key: BottomOffsetKey.self,
+                                                value: geo.frame(in: .named("orbit-scroll")).maxY
+                                            )
+                                        }
+                                    )
+                            }
+                            .padding(.horizontal, 16)
+                            .transaction { txn in
+                                if store.isStreaming { txn.animation = nil }
                             }
                         }
-                        Color.clear
-                            .frame(height: 150)
-                            .id("orbit-bottom")
+                        .coordinateSpace(name: "orbit-scroll")
+                        .scrollDismissesKeyboard(.interactively)
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { _ in
+                                    if autoFollow { autoFollow = false }
+                                }
+                        )
+                        .onPreferenceChange(BottomOffsetKey.self) { maxY in
+                            let dist = maxY - outerGeo.size.height
+                            let near = dist < 120
+                            showScrollToBottom = !near
+                            if near && !autoFollow && !store.isStreaming {
+                                autoFollow = true
+                            }
+                        }
+                        .onChange(of: conv.messages.last?.content) { _, _ in
+                            if store.isStreaming && autoFollow {
+                                proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: conv.id) { _, _ in
+                            autoFollow = true
+                            showScrollToBottom = false
+                            proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                        }
+
+                        if showScrollToBottom {
+                            Button {
+                                autoFollow = true
+                                showScrollToBottom = false
+                                withAnimation(.easeOut(duration: 0.22)) {
+                                    proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.down")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                    .frame(width: 34, height: 34)
+                                    .orbitGlassCircle()
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 108)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
                     }
-                    .padding(.horizontal, 16)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: conv.messages.last?.content) { _, _ in
-                    if store.isStreaming {
-                        proxy.scrollTo("orbit-bottom", anchor: .bottom)
-                    }
-                }
-                .onChange(of: conv.id) { _, _ in
-                    proxy.scrollTo("orbit-bottom", anchor: .bottom)
                 }
             }
         } else {
@@ -372,15 +412,15 @@ struct RootView: View {
         .background(alignment: .bottom) {
             VStack(spacing: 0) {
                 LinearGradient(
-                    colors: [.clear, OrbitColors.bg(scheme).opacity(0.86), OrbitColors.bg(scheme)],
+                    colors: [.clear, OrbitColors.bg(scheme).opacity(0.92), OrbitColors.bg(scheme)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .frame(height: 112)
                 OrbitColors.bg(scheme)
-                    .frame(height: 54)
+                    .frame(height: 110)
             }
-            .ignoresSafeArea(.container, edges: .bottom)
+            .offset(y: 44)
             .allowsHitTesting(false)
         }
     }
@@ -473,6 +513,8 @@ struct RootView: View {
         inputText = ""
         pendingAttachments.removeAll()
         composerFocused = false
+        autoFollow = true
+        showScrollToBottom = false
         store.sendMessage(text: text, attachments: atts)
     }
 
@@ -508,5 +550,12 @@ struct RootView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+    }
+}
+
+private struct BottomOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }

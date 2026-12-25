@@ -121,6 +121,7 @@ final class ChatClient {
         var completionTokens: Int?
         var approxTokens = 0
         var lastEmit = Date.distantPast
+        let emitInterval: TimeInterval = 0.055
 
         let (bytes, resp) = try await session.bytes(for: req)
         guard let http = resp as? HTTPURLResponse else { throw ChatClientError.emptyResponse }
@@ -204,7 +205,7 @@ final class ChatClient {
                 }
             }
 
-            if changed && Date().timeIntervalSince(lastEmit) > 0.035 {
+            if changed && Date().timeIntervalSince(lastEmit) >= emitInterval {
                 lastEmit = Date()
                 onUpdate(fullContent, fullReasoning)
             }

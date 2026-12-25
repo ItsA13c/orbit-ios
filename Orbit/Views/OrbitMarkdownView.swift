@@ -24,7 +24,7 @@ enum MDBlock: Identifiable {
         case .checkbox(let c, let t): return "x\(c):\(t.hashValue)"
         case .table(let h, _, let r): return "t:\(h.joined().hashValue):\(r.count)"
         case .mathBlock(let l): return "m:\(l.hashValue)"
-        case .divider: return "hr:\(UUID().uuidString.prefix(4))"
+        case .divider: return "hr"
         }
     }
 }
