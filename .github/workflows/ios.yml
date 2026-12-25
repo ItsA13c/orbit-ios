@@ -1,0 +1,145 @@
+name: iOS Build, Screenshots & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish GitHub Release with Orbit-unsigned.ipa"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Tag name when creating a release (e.g. v0.1.0)"
+        type: string
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode & install XcodeGen
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned generic iOS app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Orbit.xcodeproj \
+            -scheme Orbit \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build | tail -n 80
+
+      - name: Package Orbit-unsigned.ipa
+        run: |
+          rm -rf build/ipa Orbit-unsigned.ipa
+          mkdir -p build/ipa/Payload
+          cp -R build/device/Build/Products/Release-iphoneos/Orbit.app build/ipa/Payload/Orbit.app
+          cd build/ipa
+          zip -qry ../../Orbit-unsigned.ipa Payload
+          cd ../..
+          ls -lh Orbit-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-unsigned-ipa
+          path: Orbit-unsigned.ipa
+
+      - name: Build for iOS Simulator & capture screenshots
+        run: |
+          set -eo pipefail
+          SIM_UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          cands = []
+          for rt, devs in sorted(data.items(), reverse=True):
+              if "iOS" not in rt:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      cands.append((rt, d["name"], d["udid"]))
+          for pref in ["iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15"]:
+              for rt, name, udid in cands:
+                  if name == pref:
+                      print(udid); sys.exit(0)
+          print(cands[0][2] if cands else "")
+          ')
+          echo "Using Simulator UDID: $SIM_UDID"
+          test -n "$SIM_UDID"
+
+          xcodebuild \
+            -project Orbit.xcodeproj \
+            -scheme Orbit \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "id=$SIM_UDID" \
+            -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tail -n 60
+
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl ui "$SIM_UDID" appearance dark || true
+          xcrun simctl status_bar "$SIM_UDID" override --time "4:21" --batteryState charged --batteryLevel 88 || true
+
+          APP_PATH="build/sim/Build/Products/Debug-iphonesimulator/Orbit.app"
+          xcrun simctl install "$SIM_UDID" "$APP_PATH"
+
+          mkdir -p screenshots
+          capture() {
+            local name="$1"
+            shift
+            xcrun simctl terminate "$SIM_UDID" cc.itsa13c.orbit || true
+            xcrun simctl launch "$SIM_UDID" cc.itsa13c.orbit -orbit-demo-mode "$@"
+            sleep 2.6
+            xcrun simctl io "$SIM_UDID" screenshot "screenshots/${name}.png"
+          }
+
+          capture "01-home"
+          capture "02-markdown" "-orbit-screen-markdown"
+          capture "03-mcp-chat" "-orbit-screen-mcp-chat"
+          capture "04-models" "-orbit-screen-models"
+          capture "05-mcp-servers" "-orbit-screen-mcp-servers"
+          capture "06-settings" "-orbit-screen-settings"
+          capture "07-drawer" "-orbit-screen-drawer"
+
+          xcrun simctl shutdown "$SIM_UDID" || true
+          ls -lh screenshots/
+
+      - name: Upload screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots
+          path: screenshots/*.png
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Orbit $TAG" --notes "Unsigned generic iOS build packaged as Orbit-unsigned.ipa (sideload with AltStore / SideStore / TrollStore / Sideloadly)."
+          gh release upload "$TAG" Orbit-unsigned.ipa --clobber

@@ -1,0 +1,1519 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Orbit — Interactive iOS Mockup</title>
+<style>
+  :root {
+    --bg: #000000;
+    --bg-elev: #0c0c0e;
+    --surface: #18181b;
+    --surface-2: #1f1f23;
+    --card: #121215;
+    --code-bg: #101520;
+    --code-border: #252d3d;
+    --border: rgba(255, 255, 255, 0.11);
+    --border-soft: rgba(255, 255, 255, 0.07);
+    --glass-bg: rgba(28, 28, 32, 0.56);
+    --glass-bg-strong: rgba(24, 24, 28, 0.78);
+    --glass-hi: rgba(255, 255, 255, 0.22);
+    --glass-lo: rgba(255, 255, 255, 0.06);
+    --text: #f5f5f7;
+    --text-2: #a1a1aa;
+    --text-3: #6e6e73;
+    --accent: #4f8ef7;
+    --green: #30d158;
+    --amber: #ffd60a;
+    --red: #ff453a;
+    --pill-fg: #111113;
+    --pill-bg: #f5f5f3;
+    --inline-code-bg: rgba(79, 142, 247, 0.14);
+    --inline-code-fg: #d7e4ff;
+    --quote-bg: rgba(255, 255, 255, 0.045);
+    --shadow-glass: 0 10px 30px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  }
+  body.light {
+    --bg: #f4f4f6;
+    --bg-elev: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #ececef;
+    --card: #ededf0;
+    --code-bg: #f3f5f9;
+    --code-border: #d8dee9;
+    --border: rgba(0, 0, 0, 0.11);
+    --border-soft: rgba(0, 0, 0, 0.07);
+    --glass-bg: rgba(255, 255, 255, 0.62);
+    --glass-bg-strong: rgba(248, 248, 250, 0.84);
+    --glass-hi: rgba(255, 255, 255, 0.92);
+    --glass-lo: rgba(0, 0, 0, 0.07);
+    --text: #111113;
+    --text-2: #5a5a60;
+    --text-3: #8a8a92;
+    --accent: #007aff;
+    --pill-fg: #f5f5f3;
+    --pill-bg: #111113;
+    --inline-code-bg: rgba(0, 122, 255, 0.10);
+    --inline-code-fg: #1d3c78;
+    --quote-bg: rgba(0, 0, 0, 0.04);
+    --shadow-glass: 0 10px 26px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(0, 0, 0, 0.04);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", sans-serif;
+    background:
+      radial-gradient(900px 560px at 18% 12%, rgba(79, 142, 247, 0.11), transparent 60%),
+      radial-gradient(800px 500px at 84% 88%, rgba(168, 85, 247, 0.08), transparent 62%),
+      #09090b;
+    color: var(--text);
+    overflow: hidden;
+  }
+
+  .stage {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 18px;
+  }
+
+  /* Optional compact side hints on desktop */
+  .meta-panel {
+    width: 250px;
+    color: #a1a1aa;
+    font-size: 13px;
+    line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .meta-brand { display: flex; align-items: center; gap: 10px; color: #f5f5f7; font-weight: 650; font-size: 16px; }
+  .meta-brand .mini-tile { width: 30px; height: 30px; border-radius: 8px; background: #f2f2f0; display: grid; place-items: center; }
+  .meta-box {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 12px 14px;
+  }
+  .meta-box h4 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #71717a; }
+  .quick-btns { display: flex; flex-direction: column; gap: 6px; }
+  .quick-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #e4e4e7;
+    border-radius: 10px;
+    padding: 7px 10px;
+    text-align: left;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background .15s, border-color .15s;
+  }
+  .quick-btn:hover { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.18); }
+  .tiny-note { font-size: 11.5px; color: #71717a; }
+  @media (max-width: 780px) {
+    .meta-panel { display: none; }
+    .stage { padding: 0; }
+    .phone { width: 100% !important; height: 100% !important; border-radius: 0 !important; border: none !important; box-shadow: none !important; }
+  }
+
+  /* iPhone frame */
+  .phone {
+    position: relative;
+    width: 393px;
+    height: min(852px, calc(100vh - 36px));
+    background: var(--bg);
+    border-radius: 52px;
+    border: 7px solid #262629;
+    box-shadow: 0 36px 90px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.09);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: background .25s ease;
+  }
+
+  /* Subtle ambient glow behind liquid glass bars */
+  .ambient {
+    position: absolute; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(280px 180px at 50% -10px, rgba(79, 142, 247, 0.10), transparent 70%),
+      radial-gradient(260px 180px at 20% 100%, rgba(168, 85, 247, 0.07), transparent 70%),
+      radial-gradient(260px 180px at 85% 96%, rgba(48, 209, 88, 0.05), transparent 70%);
+  }
+  body.light .ambient { opacity: 0.45; }
+
+  /* Fake Liquid Glass utility */
+  .glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(26px) saturate(185%);
+    -webkit-backdrop-filter: blur(26px) saturate(185%);
+    border: 1px solid var(--glass-hi);
+    box-shadow: var(--shadow-glass);
+  }
+  .glass-subtle {
+    background: rgba(255, 255, 255, 0.055);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  }
+  body.light .glass-subtle {
+    background: rgba(255, 255, 255, 0.72);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06), inset 0 1px 0 #fff;
+  }
+
+  /* Status bar + Dynamic Island */
+  .statusbar {
+    position: relative; z-index: 30;
+    height: 48px; padding: 14px 26px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 600; color: var(--text);
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+  .island {
+    position: absolute; left: 50%; top: 11px; transform: translateX(-50%);
+    width: 116px; height: 32px; border-radius: 99px;
+    background: #000;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .sb-right { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .batt { width: 22px; height: 11px; border: 1.4px solid currentColor; border-radius: 3px; padding: 1.5px; position: relative; opacity: .9; }
+  .batt::after { content: ""; position: absolute; right: -3.2px; top: 2.5px; width: 1.8px; height: 4px; border-radius: 0 2px 2px 0; background: currentColor; }
+  .batt > i { display: block; height: 100%; width: 78%; background: currentColor; border-radius: 1.2px; }
+
+  /* Floating Top Bar */
+  .topbar {
+    position: absolute; top: 52px; left: 14px; right: 14px; z-index: 25;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    pointer-events: none;
+  }
+  .topbar > * { pointer-events: auto; }
+  .icon-btn {
+    width: 40px; height: 40px; border-radius: 999px;
+    display: grid; place-items: center;
+    color: var(--text); cursor: pointer; padding: 0;
+    transition: transform .12s, background .15s;
+  }
+  .icon-btn:active { transform: scale(0.92); }
+  .top-right { display: flex; align-items: center; gap: 6px; }
+  .model-pill {
+    height: 40px; padding: 0 13px 0 10px;
+    border-radius: 999px;
+    display: flex; align-items: center; gap: 7px;
+    color: var(--text); font-size: 14px; font-weight: 600;
+    max-width: 214px; cursor: pointer;
+    transition: transform .12s;
+  }
+  .model-pill:active { transform: scale(0.96); }
+  .model-pill span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .model-pill .dot-mcp {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--green); box-shadow: 0 0 8px var(--green);
+    flex-shrink: 0;
+  }
+
+  /* Main Scroll Area */
+  .main-view {
+    position: relative; z-index: 5;
+    flex: 1; display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .scroll {
+    flex: 1; overflow-y: auto; overflow-x: hidden;
+    padding: 58px 16px 158px;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+  }
+  .scroll::-webkit-scrollbar { display: none; }
+
+  /* Empty Home State */
+  .empty {
+    min-height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 20px; padding-bottom: 40px;
+    text-align: center;
+  }
+  .hero-tile {
+    width: 74px; height: 74px; border-radius: 20px;
+    background: #f2f2f0;
+    display: grid; place-items: center;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+  body.light .hero-tile { background: #111113; box-shadow: 0 14px 32px rgba(0, 0, 0, 0.16); }
+  body.light .hero-tile svg * { stroke: #f5f5f3; fill: #f5f5f3; }
+  body.light .hero-tile svg path { fill: none; }
+  .empty h1 { margin: 0; font-size: 27px; font-weight: 700; letter-spacing: -0.03em; }
+  .empty-sub { margin: -12px 0 0; font-size: 13px; color: var(--text-3); }
+
+  /* Messages */
+  .msg-list { display: flex; flex-direction: column; gap: 18px; }
+  .msg-user {
+    align-self: flex-end;
+    max-width: 82%;
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-radius: 20px 20px 6px 20px;
+    padding: 11px 15px;
+    font-size: 15px; line-height: 1.44;
+    white-space: pre-wrap;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .msg-assistant { display: flex; flex-direction: column; gap: 10px; font-size: 15px; line-height: 1.54; color: var(--text); }
+
+  /* Thought Process Disclosure */
+  .thought-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .thought-toggle {
+    align-self: flex-start;
+    display: inline-flex; align-items: center; gap: 5px;
+    background: none; border: none; padding: 2px 0;
+    color: var(--text-2); font-size: 13px; font-weight: 500;
+    cursor: pointer;
+  }
+  .thought-toggle:hover { color: var(--text); }
+  .thought-body {
+    border-left: 2px solid rgba(255, 255, 255, 0.16);
+    padding: 2px 0 2px 12px;
+    color: var(--text-2);
+    font-size: 13px; line-height: 1.5;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  body.light .thought-body { border-left-color: rgba(0, 0, 0, 0.16); }
+
+  /* MCP Tool Call Card (matches Atomic's dark hairline card aesthetic) */
+  .tool-card {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  body.light .tool-card { background: rgba(0, 0, 0, 0.03); }
+  .tool-head {
+    width: 100%; background: none; border: none;
+    padding: 9px 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    color: var(--text); font-size: 12.5px; cursor: pointer;
+  }
+  .tool-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .tool-badge {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: rgba(79, 142, 247, 0.16);
+    color: var(--accent);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  .tool-badge.ok { background: rgba(48, 209, 88, 0.16); color: var(--green); }
+  .tool-badge.wait { background: rgba(255, 214, 10, 0.16); color: var(--amber); }
+  .tool-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tool-sub { color: var(--text-3); font-size: 11.5px; }
+  .tool-body {
+    border-top: 1px solid var(--border-soft);
+    padding: 9px 12px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11.5px; line-height: 1.48; color: var(--text-2);
+    background: rgba(0, 0, 0, 0.25);
+    white-space: pre-wrap; word-break: break-word;
+  }
+  body.light .tool-body { background: rgba(0, 0, 0, 0.04); }
+  .tool-actions {
+    display: flex; gap: 8px; padding: 8px 12px 10px;
+    border-top: 1px solid var(--border-soft);
+  }
+  .btn-approve, .btn-deny {
+    flex: 1; height: 32px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; border: 1px solid var(--border);
+  }
+  .btn-approve { background: var(--pill-bg); color: var(--pill-fg); border-color: transparent; }
+  .btn-deny { background: rgba(255, 69, 58, 0.12); color: var(--red); border-color: rgba(255, 69, 58, 0.28); }
+
+  /* Markdown Prose */
+  .md h1 { font-size: 23px; font-weight: 700; margin: 4px 0 6px; letter-spacing: -0.025em; }
+  .md h2 { font-size: 19px; font-weight: 700; margin: 10px 0 5px; letter-spacing: -0.02em; }
+  .md h3 { font-size: 16.5px; font-weight: 650; margin: 9px 0 4px; }
+  .md p { margin: 0 0 9px; }
+  .md p:last-child { margin-bottom: 0; }
+  .md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .md code.inline {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13px;
+    background: var(--inline-code-bg);
+    color: var(--inline-code-fg);
+    padding: 1.5px 5.5px;
+    border-radius: 5px;
+    border: 1px solid rgba(79, 142, 247, 0.18);
+  }
+  .md blockquote {
+    margin: 8px 0;
+    padding: 10px 13px;
+    background: var(--quote-bg);
+    border-left: 3px solid var(--text-2);
+    border-radius: 0 10px 10px 0;
+    color: var(--text-2);
+    font-size: 14px;
+  }
+  .md ul, .md ol { margin: 4px 0 10px; padding-left: 20px; }
+  .md li { margin: 3px 0; }
+  .md ul ul, .md ol ol { margin: 3px 0; }
+  .checklist { list-style: none; padding-left: 2px !important; }
+  .checklist li { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .chk {
+    width: 17px; height: 17px; border-radius: 5px;
+    border: 1.5px solid var(--text-3);
+    display: grid; place-items: center; flex-shrink: 0;
+    transition: all .15s;
+  }
+  .chk.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .code-block {
+    margin: 8px 0;
+    background: var(--code-bg);
+    border: 1px solid var(--code-border);
+    border-radius: 13px;
+    overflow: hidden;
+  }
+  .code-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 11px;
+    border-bottom: 1px solid var(--code-border);
+    font-size: 11px; color: var(--text-3);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .copy-mini {
+    background: none; border: none; color: var(--text-2); font-size: 11px;
+    cursor: pointer; padding: 2px 6px; border-radius: 6px;
+  }
+  .copy-mini:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+  .code-block pre {
+    margin: 0; padding: 11px 13px; overflow-x: auto;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12.5px; line-height: 1.52; color: #e2e8f0;
+  }
+  body.light .code-block pre { color: #1e293b; }
+  .tok-k { color: #c792ea; }
+  .tok-t { color: #82aaff; }
+  .tok-s { color: #c3e88d; }
+  .tok-v { color: #f78c6c; }
+  body.light .tok-k { color: #7c3aed; }
+  body.light .tok-t { color: #2563eb; }
+  body.light .tok-s { color: #15803d; }
+  body.light .tok-v { color: #c2410c; }
+
+  .md-table {
+    width: 100%; border-collapse: separate; border-spacing: 0;
+    margin: 8px 0; border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .md-table th {
+    background: rgba(255, 255, 255, 0.06);
+    text-align: left; padding: 8px 10px; font-weight: 600;
+    border-bottom: 1px solid var(--border);
+  }
+  body.light .md-table th { background: rgba(0, 0, 0, 0.045); }
+  .md-table td { padding: 7px 10px; border-bottom: 1px solid var(--border-soft); color: var(--text-2); }
+  .md-table tr:last-child td { border-bottom: none; }
+  .md-table .c { text-align: center; }
+  .md-table .r { text-align: right; }
+  .math-inline { font-family: "Times New Roman", Georgia, serif; font-style: italic; font-size: 16px; padding: 0 2px; }
+  .math-block {
+    margin: 10px 0; padding: 12px 10px;
+    text-align: center;
+    font-family: "Times New Roman", Georgia, serif;
+    font-size: 18px;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+  }
+  .frac { display: inline-flex; flex-direction: column; align-items: center; font-size: 15px; line-height: 1.15; }
+  .frac .num { border-bottom: 1.2px solid currentColor; padding: 0 6px 2px; }
+  .frac .den { padding: 2px 6px 0; }
+  .sigma { display: inline-flex; flex-direction: column; align-items: center; line-height: 1; }
+  .sigma small { font-size: 11px; font-style: italic; }
+  .sigma b { font-size: 26px; font-weight: 400; line-height: 0.9; }
+  .md hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+
+  /* Message Footer (Actions + Stats) */
+  .msg-foot { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+  .msg-actions { display: flex; align-items: center; gap: 10px; color: var(--text-3); }
+  .msg-actions button {
+    background: none; border: none; color: inherit; cursor: pointer;
+    padding: 3px; border-radius: 6px; display: grid; place-items: center;
+  }
+  .msg-actions button:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+  .stats-line { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+  /* Sources List */
+  .sources { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  .sources-label { font-size: 11.5px; color: var(--text-3); font-weight: 600; }
+  .source-row {
+    display: flex; align-items: center; gap: 9px;
+    padding: 7px 10px; border-radius: 11px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-soft);
+    text-decoration: none; color: var(--text);
+  }
+  body.light .source-row { background: rgba(0, 0, 0, 0.03); }
+  .source-ico {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    display: grid; place-items: center; font-size: 11px; font-weight: 700; flex-shrink: 0;
+  }
+  .source-txt { min-width: 0; }
+  .source-t { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .source-d { font-size: 11px; color: var(--text-3); }
+
+  /* Bottom Dock (Suggestions + Scroll-down + Liquid Glass Composer) */
+  .bottom-dock {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 22;
+    padding: 0 12px 24px;
+    background: linear-gradient(to top, var(--bg) 52%, transparent);
+    display: flex; flex-direction: column; gap: 9px;
+    pointer-events: none;
+  }
+  .bottom-dock > * { pointer-events: auto; }
+  .chips {
+    display: flex; gap: 7px; overflow-x: auto; padding: 2px 2px;
+    scrollbar-width: none;
+  }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    white-space: nowrap; font-size: 12.5px; font-weight: 500;
+    color: var(--text);
+    padding: 7px 12px; border-radius: 999px; cursor: pointer;
+    flex-shrink: 0; transition: transform .12s, background .15s;
+  }
+  .chip:active { transform: scale(0.95); }
+
+  .scroll-fab {
+    align-self: center;
+    width: 34px; height: 34px; border-radius: 999px;
+    display: grid; place-items: center;
+    color: var(--text); cursor: pointer;
+    margin-bottom: -2px;
+    transition: opacity .15s, transform .15s;
+  }
+  .scroll-fab.hidden { opacity: 0; pointer-events: none; transform: translateY(6px); }
+
+  .composer {
+    border-radius: 26px;
+    padding: 10px 10px 9px 14px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .composer textarea {
+    width: 100%; background: none; border: none; outline: none; resize: none;
+    color: var(--text); font-family: inherit; font-size: 15.5px; line-height: 1.38;
+    max-height: 110px; min-height: 22px; padding: 2px 0;
+  }
+  .composer textarea::placeholder { color: var(--text-3); }
+  .comp-row { display: flex; align-items: center; justify-content: space-between; }
+  .comp-left, .comp-right { display: flex; align-items: center; gap: 7px; }
+  .comp-btn {
+    width: 32px; height: 32px; border-radius: 999px;
+    display: grid; place-items: center;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-soft);
+    color: var(--text); cursor: pointer; padding: 0;
+  }
+  body.light .comp-btn { background: rgba(0, 0, 0, 0.06); }
+  .mcp-pill {
+    height: 30px; padding: 0 10px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; font-weight: 600;
+    color: var(--text-2);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-soft);
+    cursor: pointer;
+  }
+  .mcp-pill.on { color: var(--green); border-color: rgba(48, 209, 88, 0.34); background: rgba(48, 209, 88, 0.10); }
+  .mcp-pill .d { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .send-btn {
+    width: 34px; height: 34px; border-radius: 999px;
+    background: var(--pill-bg); color: var(--pill-fg);
+    border: none; display: grid; place-items: center; cursor: pointer;
+    transition: transform .12s, opacity .15s;
+  }
+  .send-btn:active { transform: scale(0.92); }
+  .send-btn .stop-sq { width: 11px; height: 11px; border-radius: 2.5px; background: currentColor; }
+
+  .home-indicator {
+    position: absolute; bottom: 7px; left: 50%; transform: translateX(-50%);
+    width: 132px; height: 4.5px; border-radius: 99px;
+    background: var(--text); opacity: 0.35; z-index: 40; pointer-events: none;
+  }
+
+  /* Overlay Backdrop */
+  .backdrop {
+    position: absolute; inset: 0; z-index: 50;
+    background: rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    opacity: 0; pointer-events: none; transition: opacity .22s ease;
+  }
+  .backdrop.show { opacity: 1; pointer-events: auto; }
+
+  /* Slide-Over Sidebar Drawer */
+  .drawer {
+    position: absolute; top: 0; bottom: 0; left: 0; width: 83%; z-index: 60;
+    background: var(--glass-bg-strong);
+    backdrop-filter: blur(34px) saturate(190%);
+    -webkit-backdrop-filter: blur(34px) saturate(190%);
+    border-right: 1px solid var(--glass-hi);
+    box-shadow: 24px 0 60px rgba(0, 0, 0, 0.55);
+    transform: translateX(-104%);
+    transition: transform .26s cubic-bezier(.22, .9, .3, 1);
+    display: flex; flex-direction: column;
+    padding: 56px 16px 26px;
+  }
+  .drawer.show { transform: translateX(0); }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+  .drawer-brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .drawer-brand .t { width: 28px; height: 28px; border-radius: 8px; background: var(--pill-bg); display: grid; place-items: center; }
+  .drawer-brand .t svg * { stroke: var(--pill-fg); fill: var(--pill-fg); }
+  .drawer-brand .t svg path { fill: none; }
+  .drawer-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 10px; border-radius: 12px;
+    color: var(--text); font-size: 14.5px; cursor: pointer;
+    background: none; border: none; width: 100%; text-align: left;
+  }
+  .drawer-item:hover, .drawer-item.active { background: rgba(255, 255, 255, 0.08); }
+  body.light .drawer-item:hover, body.light .drawer-item.active { background: rgba(0, 0, 0, 0.06); }
+  .drawer-sec { font-size: 11.5px; color: var(--text-3); padding: 14px 10px 6px; font-weight: 600; }
+  .drawer-hist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: none; }
+  .drawer-hist .drawer-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .drawer-foot { border-top: 1px solid var(--border-soft); padding-top: 10px; margin-top: 8px; }
+
+  /* Half-Sheet / Full-Sheet (Liquid Glass) */
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 70;
+    max-height: 88%;
+    background: var(--glass-bg-strong);
+    backdrop-filter: blur(36px) saturate(190%);
+    -webkit-backdrop-filter: blur(36px) saturate(190%);
+    border-top: 1px solid var(--glass-hi);
+    border-radius: 30px 30px 0 0;
+    box-shadow: 0 -16px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    transform: translateY(104%);
+    transition: transform .26s cubic-bezier(.22, .9, .3, 1);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .sheet.full { top: 48px; max-height: none; border-radius: 26px 26px 0 0; }
+  .sheet.show { transform: translateY(0); }
+  .grab { width: 38px; height: 4.5px; border-radius: 99px; background: rgba(255, 255, 255, 0.25); margin: 9px auto 0; flex-shrink: 0; }
+  body.light .grab { background: rgba(0, 0, 0, 0.2); }
+  .sheet-head {
+    padding: 12px 16px 10px;
+    display: flex; align-items: center; justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .sheet-title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .sheet-body { flex: 1; overflow-y: auto; padding: 4px 16px 28px; display: flex; flex-direction: column; gap: 12px; scrollbar-width: none; }
+  .sheet-foot { padding: 10px 16px 26px; border-top: 1px solid var(--border-soft); flex-shrink: 0; }
+
+  .seg {
+    display: flex; padding: 3px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-soft);
+  }
+  body.light .seg { background: rgba(0, 0, 0, 0.06); }
+  .seg button {
+    flex: 1; height: 32px; border: none; border-radius: 999px;
+    background: none; color: var(--text-2); font-size: 13.5px; font-weight: 600;
+    cursor: pointer; transition: background .15s, color .15s;
+  }
+  .seg button.active { background: var(--pill-bg); color: var(--pill-fg); }
+
+  .group-label { font-size: 12px; color: var(--text-3); font-weight: 600; padding: 4px 4px 0; }
+  .group {
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  body.light .group { background: rgba(255, 255, 255, 0.78); }
+  .row {
+    width: 100%; background: none; border: none; border-bottom: 1px solid var(--border-soft);
+    padding: 12px 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    color: var(--text); font-size: 14.5px; text-align: left; cursor: pointer;
+  }
+  .row:last-child { border-bottom: none; }
+  .row-l { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .row-l > div { min-width: 0; }
+  .row-sub { font-size: 12px; color: var(--text-3); margin-top: 1px; }
+  .row-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-r { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 13px; flex-shrink: 0; }
+
+  .m-check {
+    width: 22px; height: 22px; border-radius: 999px;
+    border: 1.5px solid var(--border);
+    display: grid; place-items: center; color: transparent; flex-shrink: 0;
+  }
+  .m-check.on { border-color: var(--text); color: var(--text); }
+
+  .primary-btn {
+    width: 100%; height: 44px; border-radius: 999px;
+    background: var(--pill-bg); color: var(--pill-fg);
+    border: none; font-size: 14.5px; font-weight: 650; cursor: pointer;
+  }
+  .ghost-btn {
+    width: 100%; height: 40px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border);
+    color: var(--text); font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .field label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 5px; font-weight: 500; }
+  .field input, .field textarea, .field select {
+    width: 100%; background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border); border-radius: 12px;
+    color: var(--text); padding: 10px 12px; font-family: inherit; font-size: 14px; outline: none;
+  }
+  body.light .field input, body.light .field textarea, body.light .field select { background: rgba(0, 0, 0, 0.04); }
+
+  /* iOS Switch */
+  .sw {
+    width: 44px; height: 26px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    position: relative; cursor: pointer; transition: background .18s; flex-shrink: 0;
+  }
+  body.light .sw { background: rgba(0, 0, 0, 0.15); }
+  .sw.on { background: var(--green); }
+  .sw i {
+    position: absolute; top: 2.5px; left: 2.5px;
+    width: 21px; height: 21px; border-radius: 50%;
+    background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+    transition: transform .18s;
+  }
+  .sw.on i { transform: translateX(18px); }
+
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex-shrink: 0; }
+  .status-dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  /* App Icon Picker Preview */
+  .icon-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .icon-opt {
+    background: rgba(255, 255, 255, 0.05); border: 1.5px solid var(--border-soft);
+    border-radius: 16px; padding: 12px 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+    font-size: 11.5px; color: var(--text-2); cursor: pointer;
+  }
+  .icon-opt.on { border-color: var(--accent); color: var(--text); }
+  .app-sq { width: 52px; height: 52px; border-radius: 13px; display: grid; place-items: center; }
+
+  .toast {
+    position: absolute; top: 104px; left: 50%; transform: translateX(-50%) translateY(-10px);
+    padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    z-index: 90; opacity: 0; pointer-events: none; transition: all .2s;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .cursor { display: inline-block; width: 7px; height: 15px; background: var(--text); border-radius: 2px; margin-left: 2px; vertical-align: -2px; animation: blink .8s infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <!-- Desktop Helper Panel -->
+  <aside class="meta-panel">
+    <div class="meta-brand">
+      <div class="mini-tile" id="brand-mini"></div>
+      <span>Orbit iOS Mockup</span>
+    </div>
+    <div class="meta-box">
+      <h4>Jump to Screen</h4>
+      <div class="quick-btns">
+        <button class="quick-btn" onclick="openChat('home')">Empty Home Screen</button>
+        <button class="quick-btn" onclick="openChat('markdown')">Markdown + Math Showcase</button>
+        <button class="quick-btn" onclick="openChat('mcp')">MCP Tool Calls + Thinking</button>
+        <button class="quick-btn" onclick="openSheet('models')">Model Picker Sheet</button>
+        <button class="quick-btn" onclick="openSheet('mcp')">MCP Servers Manager</button>
+        <button class="quick-btn" onclick="openSheet('settings')">Settings + App Icon</button>
+        <button class="quick-btn" onclick="toggleTheme()">Toggle Dark / Light</button>
+      </div>
+    </div>
+    <div class="tiny-note">
+      Self-contained offline HTML mockup approximating iOS Liquid Glass with frosted translucent surfaces + specular borders. Try sending a message, toggling MCP tools, expanding Thought process, or approving a tool call.
+    </div>
+  </aside>
+
+  <!-- iPhone -->
+  <div class="phone" id="phone">
+    <div class="ambient"></div>
+    <div class="toast glass" id="toast"></div>
+
+    <!-- Status Bar -->
+    <div class="statusbar">
+      <span>4:21</span>
+      <div class="island"></div>
+      <div class="sb-right">
+        <span>5G</span>
+        <div class="batt"><i></i></div>
+      </div>
+    </div>
+
+    <!-- Floating Liquid Glass Top Bar -->
+    <div class="topbar">
+      <button class="icon-btn glass" aria-label="Menu" onclick="openDrawer()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16M4 17h12"/></svg>
+      </button>
+
+      <button class="model-pill glass" onclick="openSheet('models')">
+        <span class="dot-mcp" id="top-mcp-dot" title="MCP active"></span>
+        <span id="active-model-label">gemma4-uncensored</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+
+      <div class="top-right">
+        <button class="icon-btn glass" aria-label="Chat settings" onclick="openSheet('chat-settings')">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+        </button>
+        <button class="icon-btn glass" id="new-chat-top" aria-label="New chat" onclick="openChat('home')" style="display:none">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Main View -->
+    <div class="main-view">
+      <div class="scroll" id="scroll"></div>
+
+      <!-- Bottom Dock -->
+      <div class="bottom-dock">
+        <button class="scroll-fab glass hidden" id="scroll-fab" onclick="scrollBottom()" aria-label="Scroll down">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+        </button>
+
+        <div class="chips" id="chips">
+          <button class="chip glass-subtle" onclick="quickSend('Write a compact Markdown formatting showcase')">Markdown showcase</button>
+          <button class="chip glass-subtle" onclick="quickSend('Search Strata docs for --kv int8 on Gemma 4')">Try MCP tool call</button>
+          <button class="chip glass-subtle" onclick="quickSend('Surprise me with something clever')">Surprise me</button>
+        </div>
+
+        <div class="composer glass">
+          <textarea id="composer-input" rows="1" placeholder="Ask Orbit anything" oninput="autoGrow(this)" onkeydown="handleKey(event)"></textarea>
+          <div class="comp-row">
+            <div class="comp-left">
+              <button class="comp-btn" title="Attach" onclick="toast('Image attachment picker')">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <button class="mcp-pill on" id="comp-mcp-btn" onclick="openSheet('mcp')">
+                <span class="d"></span>
+                <span id="comp-mcp-txt">MCP · 2</span>
+              </button>
+            </div>
+            <div class="comp-right">
+              <button class="comp-btn" title="Voice input" onclick="toast('Voice dictation')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+              </button>
+              <button class="send-btn" id="send-btn" onclick="sendOrStop()" aria-label="Send">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Backdrop -->
+    <div class="backdrop" id="backdrop" onclick="closeOverlays()"></div>
+
+    <!-- Sidebar Drawer -->
+    <div class="drawer" id="drawer">
+      <div class="drawer-head">
+        <div class="drawer-brand">
+          <div class="t" id="drawer-logo"></div>
+          <span>Orbit</span>
+        </div>
+        <button class="icon-btn glass-subtle" style="width:34px;height:34px" onclick="closeOverlays()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <button class="drawer-item" onclick="openChat('home');closeOverlays()">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New chat</span>
+      </button>
+      <button class="drawer-item" onclick="openSheet('mcp')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8"/></svg>
+        <span>MCP Servers</span>
+        <span style="margin-left:auto;font-size:11.5px;color:var(--green)" id="drawer-mcp-count">2 on</span>
+      </button>
+      <button class="drawer-item" onclick="toast('Images gallery (generated & uploaded)')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg>
+        <span>Images</span>
+      </button>
+
+      <div class="drawer-sec">History</div>
+      <div class="drawer-hist" id="drawer-hist"></div>
+
+      <div class="drawer-foot">
+        <button class="drawer-item" onclick="openSheet('settings')">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Reusable Liquid Glass Sheet -->
+    <div class="sheet" id="sheet">
+      <div class="grab"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="sheet-title"></div>
+        <button class="icon-btn glass-subtle" style="width:32px;height:32px" onclick="closeOverlays()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+      <div class="sheet-foot" id="sheet-foot" style="display:none"></div>
+    </div>
+
+    <div class="home-indicator"></div>
+  </div>
+</div>
+
+<script>
+const ORBIT_SVG = (fg = "#111113", size = 46) => `
+  <svg width="${size}" height="${size}" viewBox="0 0 1024 1024" fill="none">
+    <g transform="translate(512 512) rotate(-28)">
+      <path d="M 315.3 -55.1 A 328 200 0 1 1 164.0 -173.2" stroke="${fg}" stroke-width="64" stroke-linecap="round" fill="none"/>
+      <circle cx="258.5" cy="-123.1" r="56" fill="${fg}"/>
+      <circle cx="0" cy="0" r="90" fill="${fg}"/>
+    </g>
+  </svg>`;
+
+document.getElementById("brand-mini").innerHTML = ORBIT_SVG("#111113", 22);
+document.getElementById("drawer-logo").innerHTML = ORBIT_SVG("#111113", 20);
+
+const state = {
+  chat: "home",
+  model: "gemma4-uncensored",
+  endpointTab: "cloud",
+  effort: "none",
+  mcpEnabled: true,
+  askApprove: true,
+  appIcon: "tinted",
+  streaming: false,
+  streamTimer: null,
+  models: [
+    { id: "gemma4-uncensored", group: "PC · strata.itsa13c.cc", ctx: "128K" },
+    { id: "gemma-4-26b-a4b-qat-ud-q4_k_xl", group: "PC · strata.itsa13c.cc", ctx: "128K" },
+    { id: "gemma-4-26b-a4b-qat-udmerge-q4_k_xxl", group: "PC · strata.itsa13c.cc", ctx: "128K" },
+    { id: "qwen4-35b-a3b-abliterated-gsq-iq3_xxs", group: "PC · strata.itsa13c.cc", ctx: "512K" },
+    { id: "gemma4", group: "PC · strata.itsa13c.cc", ctx: "128K" },
+    { id: "gemma4-heretic", group: "PC · strata.itsa13c.cc", ctx: "128K" },
+    { id: "gemma4-udmerge", group: "PC · strata.itsa13c.cc", ctx: "128K" },
+  ],
+  providers: [
+    { name: "PC", url: "https://strata.itsa13c.cc/v1", count: 7, connected: true },
+    { name: "OpenAI", connected: false },
+    { name: "Anthropic", connected: false },
+    { name: "OpenRouter", connected: false },
+  ],
+  mcpServers: [
+    {
+      id: "search", name: "Web Search MCP", url: "https://mcp.itsa13c.cc/search",
+      transport: "Streamable HTTP", enabled: true, auth: true,
+      tools: [
+        { name: "web_search", desc: "Search the web and return snippets", enabled: true },
+        { name: "fetch_url", desc: "Fetch clean markdown from a URL", enabled: true },
+      ]
+    },
+    {
+      id: "docs", name: "Strata Docs", url: "https://mcp.itsa13c.cc/docs/sse",
+      transport: "SSE", enabled: true, auth: false,
+      tools: [
+        { name: "search_docs", desc: "Query PolyStrata / Strata documentation", enabled: true },
+        { name: "read_file", desc: "Read a specific doc page", enabled: true },
+      ]
+    },
+    {
+      id: "memory", name: "Notes Vault", url: "https://mcp.itsa13c.cc/notes",
+      transport: "Streamable HTTP", enabled: false, auth: true,
+      tools: [
+        { name: "list_notes", desc: "List recent notes", enabled: true },
+        { name: "save_note", desc: "Create or append a note", enabled: true },
+      ]
+    }
+  ],
+  history: [
+    { id: "markdown", title: "Markdown formatting showcase" },
+    { id: "mcp", title: "Gemma 4 --kv int8 lookup (MCP)" },
+    { id: "casual", title: "Oh yeahhhhh · 100 tok/s" },
+  ],
+  chats: {
+    markdown: [
+      { role: "user", text: "Reply with a compact Markdown formatting showcase." },
+      {
+        role: "assistant",
+        stats: "82.7 tok/s · TTFT 0.42 s · 325 tokens",
+        html: `
+          <div class="md">
+            <h1>Heading 1</h1>
+            <h2>Heading 2</h2>
+            <h3>Heading 3</h3>
+            <p>A short paragraph with <b>bold</b>, <i>italic</i>, <b><i>bold italic</i></b>, <s>strikethrough</s>, <code class="inline">inline code</code>, and a <a href="https://example.com" onclick="event.preventDefault();toast('Opened link')">sample link</a>.</p>
+            <blockquote>A short blockquote with a second line.<br/><b>Note:</b> Nested emphasis inside a quote.</blockquote>
+            <p>Bullet list:</p>
+            <ul>
+              <li>Item one<ul><li>Nested item A</li><li>Nested item B</li></ul></li>
+              <li>Item two</li>
+            </ul>
+            <p>Numbered list:</p>
+            <ol>
+              <li>First step</li>
+              <li>Second step<ol><li>Sub-step one</li></ol></li>
+              <li>Third step</li>
+            </ol>
+            <p>Checklist:</p>
+            <ul class="checklist">
+              <li onclick="toggleChk(this)"><span class="chk on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"><path d="M5 12l5 5L20 7"/></svg></span><span>Completed task</span></li>
+              <li onclick="toggleChk(this)"><span class="chk"></span><span>Pending task</span></li>
+            </ul>
+            <div class="code-block">
+              <div class="code-head"><span>swift</span><button class="copy-mini" onclick="toast('Copied Swift snippet')">Copy</button></div>
+              <pre><span class="tok-k">struct</span> <span class="tok-t">Message</span>: <span class="tok-t">Identifiable</span> {
+    <span class="tok-k">let</span> id: <span class="tok-t">UUID</span>
+    <span class="tok-k">let</span> text: <span class="tok-t">String</span>
+    <span class="tok-k">let</span> isUser: <span class="tok-t">Bool</span>
+}</pre>
+            </div>
+            <div class="code-block">
+              <div class="code-head"><span>bash</span><button class="copy-mini" onclick="toast('Copied curl command')">Copy</button></div>
+              <pre>curl -H <span class="tok-s">"Authorization: Bearer <span class="tok-v">$API_KEY</span>"</span> https://strata.itsa13c.cc/v1/models</pre>
+            </div>
+            <table class="md-table">
+              <thead><tr><th>Feature</th><th class="c">Status</th><th class="r">Notes</th></tr></thead>
+              <tbody>
+                <tr><td>Streaming</td><td class="c">Ready</td><td class="r">SSE tokens</td></tr>
+                <tr><td>MCP</td><td class="c">Active</td><td class="r">HTTP / SSE</td></tr>
+                <tr><td>Vision</td><td class="c">On</td><td class="r">1024 max</td></tr>
+              </tbody>
+            </table>
+            <p>Inline math <span class="math-inline">E = mc²</span> and block math:</p>
+            <div class="math-block">
+              <span class="sigma"><small>n</small><b>∑</b><small>i=1</small></span>
+              <span class="math-inline">i =</span>
+              <span class="frac"><span class="num"><i>n</i>(<i>n</i> + 1)</span><span class="den">2</span></span>
+            </div>
+            <hr/>
+            <p>A final short two-sentence closing paragraph. Tap the checkboxes, copy buttons, or the <b>MCP · 2</b> pill below.</p>
+          </div>`
+      }
+    ],
+    mcp: [
+      { role: "user", text: "Check Strata docs for --kv int8 on Gemma 4 and tell me how much VRAM 128K uses." },
+      {
+        role: "assistant",
+        thought: "• Question asks about --kv int8 VRAM footprint for Gemma 4 26B-A4B at 128K context.\n• I have the Strata Docs MCP server enabled.\n• Call search_docs first, then calculate 5 global layers × 2 KV heads × 512 dim.",
+        tools: [
+          { server: "Strata Docs", name: "search_docs", status: "ok", time: "142 ms", args: '{\n  "query": "gemma4 --kv int8 Q8_KV"\n}', result: 'Found docs/Q8_KV.md — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale). cos(attend, attend_int8) = 0.99995.' },
+          { server: "Notes Vault", name: "save_note", status: "pending", time: "awaiting", args: '{\n  "title": "Gemma 4 KV notes",\n  "body": "128K int8 ≈ 1.33 GiB"\n}', result: "" }
+        ],
+        stats: "91.4 tok/s · TTFT 0.51 s · 184 tokens",
+        html: `
+          <div class="md">
+            <p>On <b>Gemma 4 26B-A4B</b>, only <b>5 of 30 layers</b> keep full global attention — the other 25 use a fixed 1,024-token sliding window.</p>
+            <p>With <code class="inline">--kv int8</code>, <b>128K context</b> takes roughly <b>1.33 GiB</b> of VRAM (about half of FP16's 2.50 GiB), with cosine similarity <code class="inline">0.99995</code> vs FP16.</p>
+          </div>`,
+        sources: [
+          { icon: "S", title: "docs/Q8_KV.md — The int8 pair for Gemma 4", domain: "mcp.itsa13c.cc/docs" },
+          { icon: "G", title: "gemma-4-26B-A4B-it-qat config metadata", domain: "strata.itsa13c.cc" },
+        ]
+      }
+    ],
+    casual: [
+      { role: "user", text: "yo 100 tok/s on a 6750 XT is insane" },
+      {
+        role: "assistant",
+        thought: "User is hyped about hitting ~100 tok/s decode on their RX 6750 XT with PolyStrata + Q8_0 MTP. Match the energy concisely.",
+        stats: "98.1 tok/s · TTFT 0.36 s · 76 tokens",
+        html: `<div class="md"><h2>Let's gooo</h2><p>26B MoE running ~100 tokens/s on a 12 GB card is wild — keeping the hot experts pinned in VRAM plus the <code class="inline">Q8_0</code> MTP drafter is doing some serious heavy lifting.</p></div>`
+      }
+    ]
+  }
+};
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), 1800);
+}
+
+function updateMcpBadges() {
+  const n = state.mcpServers.filter(s => s.enabled).length;
+  const active = state.mcpEnabled && n > 0;
+  document.getElementById("top-mcp-dot").style.display = active ? "block" : "none";
+  const pill = document.getElementById("comp-mcp-btn");
+  pill.classList.toggle("on", active);
+  document.getElementById("comp-mcp-txt").textContent = active ? `MCP · ${n}` : "MCP off";
+  document.getElementById("drawer-mcp-count").textContent = active ? `${n} on` : "off";
+  document.getElementById("drawer-mcp-count").style.color = active ? "var(--green)" : "var(--text-3)";
+}
+
+function renderHistory() {
+  document.getElementById("drawer-hist").innerHTML = state.history.map(h => `
+    <button class="drawer-item ${state.chat === h.id ? "active" : ""}" onclick="openChat('${h.id}');closeOverlays()">
+      <span>${esc(h.title)}</span>
+    </button>
+  `).join("");
+}
+
+function renderChat() {
+  const sc = document.getElementById("scroll");
+  document.getElementById("active-model-label").textContent = state.model;
+  document.getElementById("new-chat-top").style.display = state.chat === "home" ? "none" : "grid";
+  document.getElementById("chips").style.display = state.chat === "home" ? "flex" : "none";
+
+  if (state.chat === "home") {
+    sc.innerHTML = `
+      <div class="empty">
+        <div class="hero-tile">${ORBIT_SVG("#111113", 48)}</div>
+        <h1>What can I help with?</h1>
+        <p class="empty-sub">${esc(state.model)} · strata.itsa13c.cc</p>
+      </div>`;
+    document.getElementById("scroll-fab").classList.add("hidden");
+    return;
+  }
+
+  const msgs = state.chats[state.chat] || [];
+  sc.innerHTML = `<div class="msg-list">${msgs.map((m, mi) => {
+    if (m.role === "user") return `<div class="msg-user">${esc(m.text)}</div>`;
+    const thought = m.thought ? `
+      <div class="thought-wrap">
+        <button class="thought-toggle" onclick="toggleThought(this)">
+          <span>Thought process</span>
+          <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <div class="thought-body" style="display:none">${esc(m.thought).replace(/\n/g, "<br/>")}</div>
+      </div>` : "";
+
+    const tools = (m.tools || []).map((t, ti) => {
+      const pending = t.status === "pending";
+      const badgeCls = pending ? "wait" : "ok";
+      const icon = pending
+        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`
+        : `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M5 12l5 5L20 7"/></svg>`;
+      return `
+        <div class="tool-card">
+          <button class="tool-head" onclick="toggleTool(this)">
+            <div class="tool-head-left">
+              <div class="tool-badge ${badgeCls}">${icon}</div>
+              <div style="min-width:0;text-align:left">
+                <div class="tool-title">${esc(t.name)} <span style="font-weight:400;color:var(--text-3)">· ${esc(t.server)}</span></div>
+                <div class="tool-sub">${pending ? "Approval required" : "Completed · " + esc(t.time)}</div>
+              </div>
+            </div>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="tool-body" style="display:${pending ? "block" : "none"}">${esc(t.args)}${t.result ? "\n\n→ " + esc(t.result) : ""}</div>
+          ${pending ? `<div class="tool-actions">
+            <button class="btn-deny" onclick="resolveTool(${mi},${ti},false)">Deny</button>
+            <button class="btn-approve" onclick="resolveTool(${mi},${ti},true)">Approve call</button>
+          </div>` : ""}
+        </div>`;
+    }).join("");
+
+    const sources = (m.sources || []).length ? `
+      <div class="sources">
+        <div class="sources-label">Sources</div>
+        ${m.sources.map(s => `
+          <a class="source-row" href="#" onclick="event.preventDefault();toast('Opened ${esc(s.domain)}')">
+            <div class="source-ico">${esc(s.icon)}</div>
+            <div class="source-txt"><div class="source-t">${esc(s.title)}</div><div class="source-d">${esc(s.domain)}</div></div>
+          </a>`).join("")}
+      </div>` : "";
+
+    const foot = m.streaming ? "" : `
+      <div class="msg-foot">
+        <div class="msg-actions">
+          <button title="Share" onclick="toast('Shared reply')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12M8 7l4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button>
+          <button title="Copy" onclick="toast('Copied to clipboard')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+          <button title="Regenerate" onclick="toast('Regenerating response')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+        </div>
+        ${m.stats ? `<div class="stats-line">${esc(m.stats)}</div>` : ""}
+      </div>`;
+
+    return `<div class="msg-assistant">${thought}${tools}${m.html}${sources}${foot}</div>`;
+  }).join("")}</div>`;
+}
+
+function toggleThought(btn) {
+  const body = btn.nextElementSibling;
+  const open = body.style.display === "none";
+  body.style.display = open ? "flex" : "none";
+  btn.querySelector(".chev").style.transform = open ? "rotate(90deg)" : "";
+}
+function toggleTool(btn) {
+  const body = btn.nextElementSibling;
+  body.style.display = body.style.display === "none" ? "block" : "none";
+}
+function toggleChk(li) {
+  const box = li.querySelector(".chk");
+  const on = !box.classList.contains("on");
+  box.classList.toggle("on", on);
+  box.innerHTML = on ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"><path d="M5 12l5 5L20 7"/></svg>` : "";
+}
+function resolveTool(mi, ti, approved) {
+  const t = state.chats[state.chat][mi].tools[ti];
+  t.status = approved ? "ok" : "denied";
+  t.time = approved ? "96 ms" : "denied";
+  t.result = approved ? 'Saved note "Gemma 4 KV notes" to Vault.' : "Skipped by user.";
+  renderChat();
+  toast(approved ? "Tool call approved" : "Tool call denied");
+}
+
+function openChat(id) {
+  state.chat = id;
+  renderChat();
+  renderHistory();
+  if (id !== "home") scrollBottom();
+}
+
+function scrollBottom() {
+  const sc = document.getElementById("scroll");
+  sc.scrollTop = sc.scrollHeight;
+}
+document.getElementById("scroll").addEventListener("scroll", function() {
+  const dist = this.scrollHeight - this.scrollTop - this.clientHeight;
+  document.getElementById("scroll-fab").classList.toggle("hidden", dist < 90 || state.chat === "home");
+});
+
+function autoGrow(el) {
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, 110) + "px";
+}
+function handleKey(e) {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendOrStop(); }
+}
+function quickSend(text) {
+  if (text.toLowerCase().includes("markdown")) return openChat("markdown");
+  if (text.toLowerCase().includes("mcp")) return openChat("mcp");
+  document.getElementById("composer-input").value = text;
+  sendOrStop();
+}
+function setSendIcon(streaming) {
+  document.getElementById("send-btn").innerHTML = streaming
+    ? `<span class="stop-sq"></span>`
+    : `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>`;
+}
+function sendOrStop() {
+  if (state.streaming) {
+    clearInterval(state.streamTimer);
+    state.streaming = false;
+    setSendIcon(false);
+    const msgs = state.chats[state.chat];
+    const last = msgs[msgs.length - 1];
+    if (last && last.streaming) {
+      last.streaming = false;
+      last.html = last.html.replace('<span class="cursor"></span>', "");
+      last.stats = "Stopped · 86.2 tok/s";
+    }
+    renderChat();
+    return;
+  }
+  const input = document.getElementById("composer-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = ""; input.style.height = "auto";
+
+  if (state.chat === "home") {
+    const id = "c_" + Date.now();
+    state.chats[id] = [];
+    state.history.unshift({ id, title: text.slice(0, 34) });
+    state.chat = id;
+    renderHistory();
+  }
+  state.chats[state.chat].push({ role: "user", text });
+  const reply = `Connected to ${state.model} on strata.itsa13c.cc with ${state.mcpEnabled ? "MCP tools enabled" : "MCP paused"}. In the real SwiftUI app this streams live SSE tokens straight from /v1/chat/completions and executes remote HTTP/SSE MCP tool calls inline.`;
+  const words = reply.split(" ");
+  let i = 0;
+  const msg = {
+    role: "assistant",
+    thought: state.effort === "none" ? "" : "Interpreting request and keeping the reply concise.",
+    html: `<div class="md"><p><span class="cursor"></span></p></div>`,
+    streaming: true
+  };
+  state.chats[state.chat].push(msg);
+  state.streaming = true;
+  setSendIcon(true);
+  renderChat();
+  scrollBottom();
+
+  state.streamTimer = setInterval(() => {
+    i += 2;
+    const chunk = words.slice(0, i).join(" ");
+    if (i >= words.length) {
+      clearInterval(state.streamTimer);
+      state.streaming = false;
+      setSendIcon(false);
+      msg.streaming = false;
+      msg.html = `<div class="md"><p>${esc(reply)}</p></div>`;
+      msg.stats = `84.9 tok/s · TTFT 0.44 s · ${words.length + 12} tokens`;
+    } else {
+      msg.html = `<div class="md"><p>${esc(chunk)}<span class="cursor"></span></p></div>`;
+    }
+    renderChat();
+    scrollBottom();
+  }, 55);
+}
+
+/* Overlays */
+function openDrawer() {
+  document.getElementById("sheet").classList.remove("show");
+  document.getElementById("backdrop").classList.add("show");
+  document.getElementById("drawer").classList.add("show");
+}
+function closeOverlays() {
+  document.getElementById("backdrop").classList.remove("show");
+  document.getElementById("drawer").classList.remove("show");
+  document.getElementById("sheet").classList.remove("show");
+}
+
+function openSheet(name) {
+  document.getElementById("drawer").classList.remove("show");
+  document.getElementById("backdrop").classList.add("show");
+  const sh = document.getElementById("sheet");
+  const title = document.getElementById("sheet-title");
+  const body = document.getElementById("sheet-body");
+  const foot = document.getElementById("sheet-foot");
+  sh.classList.remove("full");
+  foot.style.display = "none";
+
+  if (name === "models") {
+    title.textContent = "Model";
+    body.innerHTML = `
+      <div class="seg">
+        <button class="${state.endpointTab === "local" ? "active" : ""}" onclick="state.endpointTab='local';openSheet('models')">Local</button>
+        <button class="${state.endpointTab === "cloud" ? "active" : ""}" onclick="state.endpointTab='cloud';openSheet('models')">Cloud</button>
+      </div>
+      ${state.endpointTab === "local" ? `
+        <div class="group"><div class="row"><div class="row-l"><div><div class="row-title">Remote-first in Orbit</div><div class="row-sub">Connect to Strata or any OpenAI-compatible server under Cloud.</div></div></div></div></div>
+      ` : `
+        <div class="group-label">PC · strata.itsa13c.cc</div>
+        <div class="group">
+          ${state.models.slice(0, 4).map(m => `
+            <button class="row" onclick="state.model='${m.id}';renderChat();closeOverlays();toast('Switched to ${m.id}')">
+              <div class="row-l">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9A6 6 0 0 0 6.2 9.2 4 4 0 0 0 6.5 17H17.5z"/></svg>
+                <div><div class="row-title">${esc(m.id)}</div><div class="row-sub">${m.ctx} ctx</div></div>
+              </div>
+              <div class="m-check ${state.model === m.id ? "on" : ""}">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 12l5 5L20 7"/></svg>
+              </div>
+            </button>`).join("")}
+        </div>
+        <button class="row glass-subtle" style="border-radius:14px" onclick="openSheet('all-models')">
+          <span class="row-title">View all ${state.models.length} models</span>
+          <span class="row-r">›</span>
+        </button>
+      `}`;
+    foot.style.display = "block";
+    foot.innerHTML = `<button class="primary-btn" onclick="openSheet('providers')">Browse providers</button>`;
+  }
+
+  else if (name === "all-models") {
+    sh.classList.add("full");
+    title.innerHTML = `<button class="icon-btn glass-subtle" style="width:30px;height:30px" onclick="openSheet('models')">‹</button><span>PC</span>`;
+    body.innerHTML = `
+      <div class="field"><input placeholder="Search models" oninput="filterModels(this.value)" /></div>
+      <div class="group" id="all-models-list">
+        ${state.models.map(m => `
+          <button class="row" data-m="${esc(m.id)}" onclick="state.model='${m.id}';renderChat();closeOverlays();toast('Switched to ${m.id}')">
+            <div class="row-l"><div><div class="row-title">${esc(m.id)}</div><div class="row-sub">${m.ctx} ctx</div></div></div>
+            <div class="m-check ${state.model === m.id ? "on" : ""}">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 12l5 5L20 7"/></svg>
+            </div>
+          </button>`).join("")}
+      </div>`;
+  }
+
+  else if (name === "providers") {
+    sh.classList.add("full");
+    title.innerHTML = `<button class="icon-btn glass-subtle" style="width:30px;height:30px" onclick="openSheet('settings')">‹</button><span>API providers</span>`;
+    body.innerHTML = `
+      <div class="group-label">Connected providers</div>
+      <div class="group">
+        ${state.providers.filter(p => p.connected).map(p => `
+          <div class="row"><div class="row-l"><span class="status-dot on"></span><div><div class="row-title">${esc(p.name)}</div><div class="row-sub">${esc(p.url)} · ${p.count} models</div></div></div><span class="row-r">›</span></div>`).join("")}
+      </div>
+      <div class="group-label">Available providers</div>
+      <div class="group">
+        ${state.providers.filter(p => !p.connected).map(p => `
+          <button class="row" onclick="openSheet('custom-endpoint')"><div class="row-l"><div class="row-title">${esc(p.name)}</div></div><span class="row-r">›</span></button>`).join("")}
+        <button class="row" onclick="openSheet('custom-endpoint')">
+          <div class="row-l"><div><div class="row-title">Custom endpoint</div><div class="row-sub">Connect any OpenAI-compatible server</div></div></div><span class="row-r">›</span>
+        </button>
+      </div>`;
+  }
+
+  else if (name === "custom-endpoint") {
+    sh.classList.add("full");
+    title.innerHTML = `<button class="icon-btn glass-subtle" style="width:30px;height:30px" onclick="openSheet('providers')">‹</button><span>Custom endpoint</span>`;
+    body.innerHTML = `
+      <div class="field"><label>Name</label><input placeholder="PC (Strata)" value="PC"/></div>
+      <div class="field"><label>Base URL</label><input placeholder="https://strata.itsa13c.cc/v1" value="https://strata.itsa13c.cc/v1"/></div>
+      <div class="field"><label>API key (stored in iOS Keychain)</label><input type="password" placeholder="Paste API key" /></div>`;
+    foot.style.display = "block";
+    foot.innerHTML = `<button class="primary-btn" onclick="openSheet('models');toast('Endpoint verified (7 models)')">Connect</button>`;
+  }
+
+  else if (name === "chat-settings") {
+    title.textContent = "Chat settings";
+    body.innerHTML = `
+      <div class="group">
+        <div class="row"><div class="row-l"><div><div class="row-title">Assistant</div><div class="row-sub">Orbit Default</div></div></div><span class="row-r">›</span></div>
+        <div class="row" onclick="state.mcpEnabled=!state.mcpEnabled;updateMcpBadges();openSheet('chat-settings')">
+          <div class="row-l"><div><div class="row-title">MCP tools in this chat</div><div class="row-sub">Allow enabled remote MCP servers</div></div></div>
+          <div class="sw ${state.mcpEnabled ? "on" : ""}"><i></i></div>
+        </div>
+        <div class="row" onclick="state.effort = state.effort==='none'?'medium':'none';openSheet('chat-settings')">
+          <div class="row-l"><div><div class="row-title">Thinking level</div><div class="row-sub">reasoning_effort sent to API</div></div></div>
+          <span class="row-r" style="color:var(--text)">${state.effort}</span>
+        </div>
+      </div>
+      <div class="field"><label>System prompt</label><textarea rows="5" placeholder="Example: Give short answers with one example."></textarea></div>`;
+    foot.style.display = "block";
+    foot.innerHTML = `<button class="primary-btn" onclick="closeOverlays()">Return to chat</button>`;
+  }
+
+  else if (name === "mcp") {
+    sh.classList.add("full");
+    title.innerHTML = `<button class="icon-btn glass-subtle" style="width:30px;height:30px" onclick="openSheet('settings')">‹</button><span>MCP Servers</span>`;
+    body.innerHTML = `
+      <div class="group">
+        <div class="row" onclick="state.mcpEnabled=!state.mcpEnabled;updateMcpBadges();openSheet('mcp')">
+          <div class="row-l"><div><div class="row-title">Enable MCP tools</div><div class="row-sub">Remote Streamable HTTP &amp; SSE</div></div></div>
+          <div class="sw ${state.mcpEnabled ? "on" : ""}"><i></i></div>
+        </div>
+        <div class="row" onclick="state.askApprove=!state.askApprove;openSheet('mcp')">
+          <div class="row-l"><div><div class="row-title">Ask before calling</div><div class="row-sub">Require approval for write/unknown tools</div></div></div>
+          <div class="sw ${state.askApprove ? "on" : ""}"><i></i></div>
+        </div>
+      </div>
+      <div class="group-label">Configured servers</div>
+      <div class="group">
+        ${state.mcpServers.map((s, idx) => `
+          <div class="row" onclick="openMcpDetail(${idx})">
+            <div class="row-l">
+              <span class="status-dot ${s.enabled ? "on" : ""}"></span>
+              <div>
+                <div class="row-title">${esc(s.name)}</div>
+                <div class="row-sub">${s.transport} · ${s.tools.length} tools${s.auth ? " · Auth" : ""}</div>
+              </div>
+            </div>
+            <div class="sw ${s.enabled ? "on" : ""}" onclick="event.stopPropagation();state.mcpServers[${idx}].enabled=!state.mcpServers[${idx}].enabled;updateMcpBadges();openSheet('mcp')"><i></i></div>
+          </div>`).join("")}
+      </div>`;
+    foot.style.display = "block";
+    foot.innerHTML = `<button class="primary-btn" onclick="openSheet('add-mcp')">+ Add MCP Server</button>`;
+  }
+
+  else if (name === "add-mcp") {
+    sh.classList.add("full");
+    title.innerHTML = `<button class="icon-btn glass-subtle" style="width:30px;height:30px" onclick="openSheet('mcp')">‹</button><span>Add MCP Server</span>`;
+    body.innerHTML = `
+      <div class="field"><label>Name</label><input id="nm-name" placeholder="My Tool Server"/></div>
+      <div class="field"><label>Server URL</label><input id="nm-url" placeholder="https://mcp.example.com/mcp"/></div>
+      <div class="field"><label>Transport</label>
+        <select id="nm-tr"><option>Streamable HTTP</option><option>SSE</option></select>
+      </div>
+      <div class="field"><label>Authorization Header (optional, Keychain)</label><input type="password" placeholder="Bearer ..." /></div>
+      <button class="ghost-btn" onclick="toast('Connected · discovered 3 tools')">Test &amp; discover tools</button>`;
+    foot.style.display = "block";
+    foot.innerHTML = `<button class="primary-btn" onclick="addMcp()">Save server</button>`;
+  }
+
+  else if (name === "settings") {
+    sh.classList.add("full");
+    title.textContent = "Settings";
+    body.innerHTML = `
+      <div class="group-label">AI &amp; Models</div>
+      <div class="group">
+        <button class="row" onclick="openSheet('providers')"><div class="row-l"><div class="row-title">API providers</div></div><span class="row-r">PC ›</span></button>
+        <button class="row" onclick="openSheet('mcp')"><div class="row-l"><div class="row-title">MCP Servers</div></div><span class="row-r" style="color:var(--green)">${state.mcpServers.filter(s=>s.enabled).length} active ›</span></button>
+        <button class="row" onclick="openSheet('chat-settings')"><div class="row-l"><div class="row-title">Inference defaults</div></div><span class="row-r">›</span></button>
+      </div>
+      <div class="group-label">App</div>
+      <div class="group">
+        <button class="row" onclick="toggleTheme();openSheet('settings')"><div class="row-l"><div class="row-title">Theme</div></div><span class="row-r">${document.body.classList.contains("light") ? "Light" : "Dark"} ›</span></button>
+        <div class="row"><div class="row-l"><div class="row-title">Show token stats</div></div><div class="sw on" onclick="this.classList.toggle('on')"><i></i></div></div>
+      </div>
+      <div class="group-label">App Icon (iOS 18+ tint supported)</div>
+      <div class="icon-grid">
+        <button class="icon-opt ${state.appIcon==='light'?'on':''}" onclick="state.appIcon='light';openSheet('settings');toast('Light icon selected')">
+          <div class="app-sq" style="background:#f2f2f0">${ORBIT_SVG("#111113", 36)}</div>
+          <span>Light</span>
+        </button>
+        <button class="icon-opt ${state.appIcon==='dark'?'on':''}" onclick="state.appIcon='dark';openSheet('settings');toast('Dark icon selected')">
+          <div class="app-sq" style="background:#111113;border:1px solid #2c2c2e">${ORBIT_SVG("#f5f5f3", 36)}</div>
+          <span>Dark</span>
+        </button>
+        <button class="icon-opt ${state.appIcon==='tinted'?'on':''}" onclick="state.appIcon='tinted';openSheet('settings');toast('Transparent white-fg tinted icon')">
+          <div class="app-sq" style="background:linear-gradient(135deg,#2563eb,#7c3aed)">${ORBIT_SVG("#ffffff", 36)}</div>
+          <span>Tinted</span>
+        </button>
+      </div>
+      <div style="text-align:center;color:var(--text-3);font-size:11.5px;margin-top:6px">Orbit · v0.1.0 mockup</div>`;
+  }
+
+  sh.classList.add("show");
+}
+
+function openMcpDetail(idx) {
+  const s = state.mcpServers[idx];
+  const sh = document.getElementById("sheet");
+  sh.classList.add("full");
+  document.getElementById("sheet-title").innerHTML = `<button class="icon-btn glass-subtle" style="width:30px;height:30px" onclick="openSheet('mcp')">‹</button><span>${esc(s.name)}</span>`;
+  document.getElementById("sheet-body").innerHTML = `
+    <div class="group">
+      <div class="row"><div class="row-l"><div><div class="row-title">URL</div><div class="row-sub">${esc(s.url)}</div></div></div></div>
+      <div class="row"><div class="row-l"><div><div class="row-title">Transport</div><div class="row-sub">${esc(s.transport)}</div></div></div></div>
+    </div>
+    <div class="group-label">Discovered tools (${s.tools.length})</div>
+    <div class="group">
+      ${s.tools.map((t, ti) => `
+        <div class="row" onclick="state.mcpServers[${idx}].tools[${ti}].enabled=!state.mcpServers[${idx}].tools[${ti}].enabled;openMcpDetail(${idx})">
+          <div class="row-l"><div><div class="row-title" style="font-family:ui-monospace,monospace;font-size:13px">${esc(t.name)}</div><div class="row-sub">${esc(t.desc)}</div></div></div>
+          <div class="sw ${t.enabled ? "on" : ""}"><i></i></div>
+        </div>`).join("")}
+    </div>`;
+  const foot = document.getElementById("sheet-foot");
+  foot.style.display = "block";
+  foot.innerHTML = `<button class="ghost-btn" onclick="toast('Re-synced tools (${s.tools.length} ready)')">Refresh tools</button>`;
+}
+
+function addMcp() {
+  const name = document.getElementById("nm-name").value.trim() || "Custom MCP";
+  const url = document.getElementById("nm-url").value.trim() || "https://mcp.example.com/mcp";
+  const transport = document.getElementById("nm-tr").value;
+  state.mcpServers.push({ id: "m" + Date.now(), name, url, transport, enabled: true, auth: false, tools: [{ name: "ping", desc: "Health check tool", enabled: true }] });
+  updateMcpBadges();
+  openSheet("mcp");
+  toast("Added " + name);
+}
+
+function filterModels(q) {
+  const low = q.toLowerCase();
+  document.querySelectorAll("#all-models-list .row").forEach(el => {
+    el.style.display = el.dataset.m.toLowerCase().includes(low) ? "flex" : "none";
+  });
+}
+
+function toggleTheme() {
+  document.body.classList.toggle("light");
+}
+
+updateMcpBadges();
+renderHistory();
+renderChat();
+</script>
+</body>
+</html>
