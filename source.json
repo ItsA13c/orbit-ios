@@ -1,7 +1,7 @@
 {
   "name": "Orbit",
   "subtitle": "Minimal OLED AI chat client with remote MCP",
-  "description": "Official AltStore / SideStore source for Orbit — an OLED-dark SwiftUI chat client for OpenAI-compatible servers (Strata / PolyStrata) with remote Streamable HTTP & SSE MCP support.",
+  "description": "Official AltStore / SideStore source for Orbit \u2014 an OLED-dark SwiftUI chat client for OpenAI-compatible servers (Strata / PolyStrata) with remote Streamable HTTP & SSE MCP support.",
   "identifier": "cc.itsa13c.orbit.source",
   "sourceURL": "https://raw.githubusercontent.com/ItsA13c/orbit-ios/main/source.json",
   "website": "https://github.com/ItsA13c/orbit-ios",
@@ -24,7 +24,7 @@
           "date": "2026-12-25",
           "localizedDescription": "Initial v0.1.0 release with OLED frosted-glass UI, SSE streaming, thinking disclosure, Markdown/math/code highlighting, Keychain secrets, and remote Streamable HTTP & SSE MCP.",
           "downloadURL": "https://github.com/ItsA13c/orbit-ios/releases/download/v0.1.0/Orbit-unsigned.ipa",
-          "size": 0,
+          "size": 862475,
           "minOSVersion": "17.0"
         }
       ],

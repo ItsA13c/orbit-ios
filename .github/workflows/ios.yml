@@ -132,7 +132,7 @@ jobs:
           name: simulator-screenshots
           path: screenshots/*.png
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release & update AltStore source.json
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -143,3 +143,37 @@ jobs:
           fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Orbit $TAG" --notes "Unsigned generic iOS build packaged as Orbit-unsigned.ipa (sideload with AltStore / SideStore / TrollStore / Sideloadly)."
           gh release upload "$TAG" Orbit-unsigned.ipa --clobber
+
+          IPA_SIZE=$(wc -c < Orbit-unsigned.ipa | tr -d ' ')
+          VER="${TAG#v}"
+          TODAY=$(date -u +%Y-%m-%d)
+          DL_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Orbit-unsigned.ipa"
+          python3 - "$VER" "$TODAY" "$IPA_SIZE" "$DL_URL" <<'PY'
+          import json, sys
+          from pathlib import Path
+          ver, today, size, url = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+          p = Path("source.json")
+          data = json.loads(p.read_text(encoding="utf-8"))
+          versions = data["apps"][0]["versions"]
+          versions = [v for v in versions if v.get("version") != ver]
+          versions.insert(0, {
+              "version": ver,
+              "buildVersion": "1",
+              "date": today,
+              "localizedDescription": f"Orbit {ver} unsigned generic iOS release.",
+              "downloadURL": url,
+              "size": size,
+              "minOSVersion": "17.0",
+          })
+          data["apps"][0]["versions"] = versions
+          p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout main
+          git add source.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update AltStore source.json for $TAG"
+            git push origin main
+          fi
