@@ -11,11 +11,11 @@ struct SidebarDrawer: View {
             let width = min(336, geo.size.width * 0.83)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    OrbitTileView(size: 28)
                     Text("Orbit")
-                        .font(.system(size: 20, weight: .bold))
-                        .tracking(-0.4)
+                        .font(.system(size: 27, weight: .bold))
+                        .tracking(-0.5)
                         .foregroundStyle(OrbitColors.primaryText(scheme))
+                        .padding(.leading, 10)
                     Spacer()
                     Button {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
@@ -31,7 +31,7 @@ struct SidebarDrawer: View {
                     .buttonStyle(.plain)
                 }
                 .padding(.top, 18)
-                .padding(.bottom, 18)
+                .padding(.bottom, 30)
 
                 drawerRow(icon: "plus", title: "New chat") {
                     store.startNewChat()
@@ -46,11 +46,6 @@ struct SidebarDrawer: View {
                 ) {
                     store.showDrawer = false
                     store.activeSheet = .mcpServers
-                }
-
-                drawerRow(icon: "photo.on.rectangle", title: "Images") {
-                    store.showDrawer = false
-                    store.activeSheet = .images
                 }
 
                 Text("History")

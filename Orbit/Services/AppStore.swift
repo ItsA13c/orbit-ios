@@ -9,7 +9,6 @@ enum ActiveSheet: Identifiable, Equatable {
     case chatSettings
     case mcpServers
     case settings
-    case images
 
     var id: String {
         switch self {
@@ -19,7 +18,6 @@ enum ActiveSheet: Identifiable, Equatable {
         case .chatSettings: return "chatSettings"
         case .mcpServers: return "mcpServers"
         case .settings: return "settings"
-        case .images: return "images"
         }
     }
 }

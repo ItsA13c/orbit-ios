@@ -336,7 +336,10 @@ struct CustomEndpointFormView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(spacing: 10) {
-                    OrbitTileView(size: 48)
+                    OrbitMarkView(
+                        color: scheme == .dark ? .white : OrbitColors.primaryText(scheme),
+                        size: 72
+                    )
                     Text("Custom endpoint")
                         .font(.system(size: 20, weight: .bold))
                     Text("Connect an OpenAI-compatible server. API keys are stored only in iOS Keychain.")

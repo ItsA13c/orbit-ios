@@ -294,8 +294,11 @@ struct RootView: View {
                 }
             }
         } else {
-            VStack(spacing: 18) {
-                OrbitTileView(size: 74)
+            VStack(spacing: 16) {
+                OrbitMarkView(
+                    color: scheme == .dark ? .white : OrbitColors.primaryText(scheme),
+                    size: 118
+                )
                 Text("What can I help with?")
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.6)
@@ -579,10 +582,6 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
         case .settings:
             SettingsView()
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        case .images:
-            ImagesGalleryView()
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
