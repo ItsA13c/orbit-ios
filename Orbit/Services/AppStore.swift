@@ -330,7 +330,7 @@ final class AppStore: ObservableObject {
             let conv = Conversation(
                 title: title,
                 messages: [],
-                systemPrompt: settings.defaultSystemPrompt,
+                systemPrompt: "",
                 thinkingLevel: settings.defaultThinkingLevel,
                 mcpEnabled: settings.globalMCPEnabled,
                 modelId: modelId,
@@ -563,8 +563,12 @@ final class AppStore: ObservableObject {
                 )
             }
         }
+        let globalSys = settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !globalSys.isEmpty {
+            systemParts.append(globalSys)
+        }
         let sys = conversation.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !sys.isEmpty {
+        if !sys.isEmpty && sys != globalSys {
             systemParts.append(sys)
         }
         if !systemParts.isEmpty {

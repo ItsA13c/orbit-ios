@@ -51,7 +51,7 @@ struct ChatSettingsSheet: View {
                     .orbitCard(cornerRadius: 16)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("System prompt")
+                        Text("System prompt for this chat")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(OrbitColors.secondaryText(scheme))
                             .padding(.horizontal, 4)
@@ -62,7 +62,7 @@ struct ChatSettingsSheet: View {
                             .frame(minHeight: 140)
                             .padding(10)
                             .orbitCard(cornerRadius: 14)
-                        Text("Applies to this conversation (or new chats if none is open).")
+                        Text("Optional extra instructions for this chat only (appended after your Global system prompt in Settings).")
                             .font(.system(size: 12))
                             .foregroundStyle(OrbitColors.tertiaryText(scheme))
                             .padding(.horizontal, 4)

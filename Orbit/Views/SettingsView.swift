@@ -25,6 +25,31 @@ struct SettingsView: View {
                         }
                         divider
                         NavigationLink {
+                            GlobalSystemPromptView()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "text.bubble")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                    .frame(width: 22)
+                                Text("Global system prompt")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                Spacer()
+                                Text(store.settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Off" : "On")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(store.settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? OrbitColors.tertiaryText(scheme) : OrbitColors.green)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        divider
+                        NavigationLink {
                             InferenceDefaultsView()
                         } label: {
                             HStack(spacing: 12) {
@@ -95,7 +120,7 @@ struct SettingsView: View {
                         iconCard(bg: AnyShapeStyle(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)), fg: .white, label: "Tinted")
                     }
 
-                    Text("Orbit · v0.1.5")
+                    Text("Orbit · v0.1.6")
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)
@@ -218,7 +243,7 @@ struct InferenceDefaultsView: View {
                 .onChange(of: store.settings) { _, _ in store.save() }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Default system prompt")
+                    Text("Global system prompt")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(OrbitColors.secondaryText(scheme))
                         .padding(.horizontal, 4)
@@ -229,6 +254,10 @@ struct InferenceDefaultsView: View {
                         .frame(minHeight: 110)
                         .padding(10)
                         .orbitCard(cornerRadius: 14)
+                    Text("Sent at the start of every conversation (right after the date/time line).")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                        .padding(.horizontal, 4)
                 }
                 .onChange(of: store.settings.defaultSystemPrompt) { _, _ in store.save() }
             }
@@ -250,6 +279,63 @@ struct InferenceDefaultsView: View {
             Slider(value: value, in: range)
                 .tint(OrbitColors.accent)
         }
+    }
+}
+
+struct GlobalSystemPromptView: View {
+    @Environment(\.colorScheme) private var scheme
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Applied immediately to every conversation (existing and new), right after the date/time line and before any per-chat system prompt.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(OrbitColors.secondaryText(scheme))
+                    .padding(.horizontal, 4)
+
+                TextEditor(text: $store.settings.defaultSystemPrompt)
+                    .scrollContentBackground(.hidden)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                    .frame(minHeight: 220)
+                    .padding(12)
+                    .orbitCard(cornerRadius: 16)
+                    .onChange(of: store.settings.defaultSystemPrompt) { _, _ in store.save() }
+
+                Toggle(isOn: $store.settings.injectDateContext) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Inject date & time").font(.system(size: 14.5, weight: .medium))
+                        Text("Frozen at chat start to preserve KV cache")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                    }
+                }
+                .tint(OrbitColors.green)
+                .padding(14)
+                .orbitCard(cornerRadius: 16)
+                .onChange(of: store.settings.injectDateContext) { _, _ in store.save() }
+
+                if !store.settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(role: .destructive) {
+                        store.settings.defaultSystemPrompt = ""
+                        store.save()
+                    } label: {
+                        Text("Clear global prompt")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(OrbitColors.red)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 42)
+                            .orbitCard(cornerRadius: 999)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+        .background(OrbitColors.bg(scheme).ignoresSafeArea())
+        .navigationTitle("Global system prompt")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

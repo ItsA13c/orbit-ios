@@ -144,39 +144,7 @@ struct RootView: View {
                 }
                 .buttonStyle(.plain)
 
-                Spacer(minLength: 4)
-
-                Button {
-                    composerFocused = false
-                    store.activeSheet = .modelPicker
-                } label: {
-                    HStack(spacing: 7) {
-                        if store.settings.globalMCPEnabled && store.activeMCPServerCount > 0 {
-                            Circle()
-                                .fill(OrbitColors.green)
-                                .frame(width: 7, height: 7)
-                        } else {
-                            Image(systemName: "cloud")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(OrbitColors.secondaryText(scheme))
-                        }
-                    Text(store.selectedModelId)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(OrbitColors.primaryText(scheme))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(OrbitColors.secondaryText(scheme))
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 38)
-                .frame(maxWidth: 228)
-                .orbitGlass(cornerRadius: 19)
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 4)
+                Spacer()
 
                 HStack(spacing: 6) {
                     Button {
@@ -408,7 +376,7 @@ struct RootView: View {
                     .submitLabel(.return)
 
                 HStack {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 8) {
                         PhotosPicker(selection: $pendingPhotos, maxSelectionCount: 4, matching: .images) {
                             Image(systemName: "plus")
                                 .font(.system(size: 15, weight: .semibold))
@@ -417,6 +385,27 @@ struct RootView: View {
                                 .background(Circle().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
                                 .overlay(Circle().strokeBorder(OrbitColors.border(scheme), lineWidth: 0.6))
                         }
+
+                        Button {
+                            composerFocused = false
+                            store.activeSheet = .modelPicker
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(store.selectedModelId)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(OrbitColors.secondaryText(scheme))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                            }
+                            .frame(maxWidth: 205, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .frame(height: 32)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     Spacer()
