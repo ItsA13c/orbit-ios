@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(\.colorScheme) private var scheme
@@ -110,6 +111,35 @@ struct SettingsView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)
                         .onChange(of: store.settings.showTokenStats) { _, _ in store.save() }
+
+                        divider
+
+                        Button {
+                            guard let fileURL = store.exportConversationsJSON() else { return }
+                            let av = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+                            UIApplication.shared.connectedScenes
+                                .compactMap { $0 as? UIWindowScene }
+                                .first?.windows.first?.rootViewController?
+                                .present(av, animated: true)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                    .frame(width: 22)
+                                Text("Export chats (JSON)")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                Spacer()
+                                Text("\(store.conversations.count)")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                     .orbitCard(cornerRadius: 16)
 
@@ -120,7 +150,7 @@ struct SettingsView: View {
                         iconCard(bg: AnyShapeStyle(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)), fg: .white, label: "Tinted")
                     }
 
-                    Text("Orbit · v0.1.6")
+                    Text("Orbit · v0.1.8")
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)

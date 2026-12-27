@@ -148,6 +148,66 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func exportConversationsJSON() -> URL? {
+        struct ExportMessage: Encodable {
+            let role: String
+            let content: String
+            let reasoning: String?
+            let createdAt: Int64
+        }
+        struct ExportConversation: Encodable {
+            let title: String
+            let modelId: String?
+            let systemPrompt: String
+            let createdAt: Int64
+            let messages: [ExportMessage]
+        }
+        struct ExportBundle: Encodable {
+            let version: Int
+            let source: String
+            let exportedAt: Int64
+            let conversations: [ExportConversation]
+        }
+
+        let bundle = ExportBundle(
+            version: 1,
+            source: "orbit-ios-0.1.8",
+            exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
+            conversations: conversations.map { conv in
+                ExportConversation(
+                    title: conv.title,
+                    modelId: conv.modelId,
+                    systemPrompt: conv.systemPrompt,
+                    createdAt: Int64(conv.createdAt.timeIntervalSince1970 * 1000),
+                    messages: conv.messages.compactMap { msg in
+                        guard msg.role != .system else { return nil }
+                        return ExportMessage(
+                            role: msg.role.rawValue,
+                            content: msg.content,
+                            reasoning: msg.reasoning,
+                            createdAt: Int64(msg.createdAt.timeIntervalSince1970 * 1000)
+                        )
+                    }
+                )
+            }
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(bundle) else { return nil }
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        let filename = "orbit-export-\(df.string(from: Date())).json"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try data.write(to: url, options: [.atomic])
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - Conversations
 
     func startNewChat() {
