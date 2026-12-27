@@ -107,7 +107,7 @@ struct CodeDiffSheet: View {
                     Text("Done")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(OrbitCodePalette.text(scheme))
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: pendingApproval != nil ? 116 : .infinity)
                         .frame(height: 44)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OrbitCodePalette.surf2(scheme)))
                 }
@@ -126,7 +126,6 @@ struct CodeDiffSheet: View {
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OrbitCodePalette.primary(scheme)))
                     }
                     .buttonStyle(.plain)
-                    .layoutPriority(1)
                 }
             }
             .padding(.horizontal, 16)

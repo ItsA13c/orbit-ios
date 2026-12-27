@@ -217,7 +217,7 @@ struct CodeSessionView: View {
         case .user(_, let text, _):
             HStack {
                 Spacer(minLength: 48)
-                Text(text)
+                Text(inlineMarkdown(text))
                     .font(.system(size: 13.5))
                     .foregroundStyle(OrbitCodePalette.text(scheme))
                     .lineSpacing(2)
@@ -497,7 +497,6 @@ struct CodeSessionView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(isSubmittingUi)
-                    .layoutPriority(1)
                 }
             }
         }
@@ -571,6 +570,13 @@ struct CodeSessionView: View {
         .padding(.trailing, 6)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(OrbitCodePalette.elev3(scheme).opacity(0.94)))
+    }
+
+    private func inlineMarkdown(_ text: String) -> AttributedString {
+        if let attr = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return attr
+        }
+        return AttributedString(text)
     }
 
     private func sendPrompt() {
@@ -719,8 +725,12 @@ private struct CodeInlineDiffPreviewCard: View {
     var onTap: () -> Void
 
     private var previewLines: [DiffLine] {
-        let interesting = parsed.lines.filter { $0.kind == .add || $0.kind == .del }
-        return Array(interesting.prefix(4))
+        let dels = parsed.lines.filter { $0.kind == .del }
+        let adds = parsed.lines.filter { $0.kind == .add }
+        if !dels.isEmpty && !adds.isEmpty {
+            return Array(dels.prefix(2)) + Array(adds.prefix(2))
+        }
+        return Array((dels + adds).prefix(4))
     }
 
     var body: some View {
