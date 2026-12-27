@@ -4,6 +4,11 @@ import Security
 enum KeychainStore {
     private static let service = "cc.itsa13c.orbit"
 
+    static let hubURLAccount = "hub.baseURL"
+    static let hubTokenAccount = "hub.deviceToken"
+    static let hubDeviceIdAccount = "hub.deviceId"
+    static let hubUsernameAccount = "hub.username"
+
     static func set(_ value: String, account: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -46,6 +51,10 @@ enum KeychainStore {
         SecItemDelete(query as CFDictionary)
     }
 
-    static func providerKeyAccount(_ id: UUID) -> String { "provider.\(id.uuidString).apikey" }
-    static func mcpAuthAccount(_ id: UUID) -> String { "mcp.\(id.uuidString).auth" }
+    static func clearHubCredentials() {
+        delete(account: hubURLAccount)
+        delete(account: hubTokenAccount)
+        delete(account: hubDeviceIdAccount)
+        delete(account: hubUsernameAccount)
+    }
 }

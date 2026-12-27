@@ -9,9 +9,12 @@ struct OrbitApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .preferredColorScheme(store.settings.theme.colorScheme)
+                .preferredColorScheme(store.prefs.theme.colorScheme)
                 .onChange(of: scenePhase) { _, phase in
                     store.handleScenePhase(phase)
+                }
+                .onOpenURL { url in
+                    store.handleIncomingURL(url)
                 }
         }
     }

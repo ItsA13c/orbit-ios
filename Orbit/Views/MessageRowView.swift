@@ -9,9 +9,9 @@ struct ExtractedSource: Identifiable, Hashable {
 }
 
 struct AssistantTurn: Identifiable {
-    var id: UUID
+    var id: String
     var reasoning: String?
-    var toolCalls: [ToolCallRecord]
+    var toolCalls: [HubToolCall]
     var content: String
     var stats: GenerationStats?
     var isLastAssistant: Bool
@@ -26,16 +26,12 @@ struct MessageRowView: View {
     var body: some View {
         HStack {
             Spacer(minLength: 52)
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(alignment: .trailing, spacing: 6) {
                 if let atts = message.attachments, !atts.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(atts) { att in
-                            if let ui = UIImage(contentsOfFile: store.imageURL(for: att).path) {
-                                Image(uiImage: ui)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 120, height: 120)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(atts) { att in
+                                AuthenticatedImageView(attachment: att, width: 120, height: 120, cornerRadius: 14)
                             }
                         }
                     }
@@ -55,7 +51,32 @@ struct MessageRowView: View {
                                 .strokeBorder(OrbitColors.border(scheme), lineWidth: 0.7)
                         )
                         .textSelection(.enabled)
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = message.content
+                            } label: {
+                                Label("Copy", systemImage: "doc.on.doc")
+                            }
+                            Button {
+                                store.activeSheet = .editMessage(message)
+                            } label: {
+                                Label("Edit", systemImage: "pencil")
+                            }
+                        }
                 }
+
+                // Subtle inline edit action for easy discovery on touch
+                Button {
+                    store.activeSheet = .editMessage(message)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(OrbitColors.tertiaryText(scheme).opacity(0.8))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit message")
             }
         }
     }
@@ -181,11 +202,11 @@ struct AssistantTurnView: View {
 
     private var activitySummary: String {
         if let active = turn.toolCalls.last(where: { !$0.isCompleted }) {
-            return "Using \(active.serverName): \(humanToolName(active.toolName))"
+            return "Using \(active.serverName): \(humanToolName(active.name))"
         }
         if !turn.toolCalls.isEmpty {
             let servers = Array(NSOrderedSet(array: turn.toolCalls.map { $0.serverName })) as? [String] ?? []
-            let actions = Array(NSOrderedSet(array: turn.toolCalls.map { pastTenseAction($0.toolName) })) as? [String] ?? []
+            let actions = Array(NSOrderedSet(array: turn.toolCalls.map { pastTenseAction($0.name) })) as? [String] ?? []
             let serverPart = servers.first.map { "Used \($0)" } ?? "Used tools"
             let actionPart = actions.prefix(2).joined(separator: ", ")
             return actionPart.isEmpty ? serverPart : "\(serverPart), \(actionPart)"
@@ -277,7 +298,7 @@ struct AssistantTurnView: View {
             .foregroundStyle(OrbitColors.tertiaryText(scheme))
             .buttonStyle(.plain)
 
-            if store.settings.showTokenStats, let stats = turn.stats {
+            if store.prefs.showTokenStats, let stats = turn.stats, !stats.formatted.isEmpty {
                 Text(stats.formatted)
                     .font(.system(size: 11.5))
                     .foregroundStyle(OrbitColors.tertiaryText(scheme))
@@ -287,12 +308,12 @@ struct AssistantTurnView: View {
         .padding(.top, 2)
     }
 
-    private func extractSources(from calls: [ToolCallRecord]) -> [ExtractedSource] {
+    private func extractSources(from calls: [HubToolCall]) -> [ExtractedSource] {
         var seen = Set<String>()
         var out: [ExtractedSource] = []
         guard let regex = try? NSRegularExpression(pattern: "https?://[^\\s\"'\\)\\]>]+", options: []) else { return out }
         for call in calls {
-            guard let text = call.resultText else { continue }
+            guard let text = call.result else { continue }
             let ns = text as NSString
             for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 var urlStr = ns.substring(with: match.range)
@@ -311,7 +332,7 @@ struct AssistantTurnView: View {
 
 private struct InlineToolStepView: View {
     @Environment(\.colorScheme) private var scheme
-    let record: ToolCallRecord
+    let record: HubToolCall
     @State private var showDetail = false
 
     var body: some View {
@@ -346,14 +367,19 @@ private struct InlineToolStepView: View {
 
             if showDetail {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(record.argumentsJSON)
+                    Text(record.args)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .textSelection(.enabled)
-                    if let res = record.resultText {
+                    if let err = record.error, !err.isEmpty {
+                        Text(String(err.prefix(900)))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(OrbitColors.red)
+                            .textSelection(.enabled)
+                    } else if let res = record.result {
                         Text(String(res.prefix(900)))
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(record.isError ? OrbitColors.red : OrbitColors.secondaryText(scheme))
+                            .foregroundStyle(OrbitColors.secondaryText(scheme))
                             .textSelection(.enabled)
                     }
                 }
@@ -364,19 +390,19 @@ private struct InlineToolStepView: View {
     }
 
     private var stepLabel: String {
-        if let data = record.argumentsJSON.data(using: .utf8),
+        if let data = record.args.data(using: .utf8),
            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             if let q = obj["query"] as? String ?? obj["objective"] as? String {
-                return "\(record.toolName): \(q)"
+                return "\(record.name): \(q)"
             }
             if let qs = obj["search_queries"] as? [String], let first = qs.first {
-                return "\(record.toolName): \(first)"
+                return "\(record.name): \(first)"
             }
             if let u = obj["url"] as? String {
-                return "\(record.toolName): \(u)"
+                return "\(record.name): \(u)"
             }
         }
-        return "\(record.serverName) · \(record.toolName)"
+        return "\(record.serverName) · \(record.name)"
     }
 }
 

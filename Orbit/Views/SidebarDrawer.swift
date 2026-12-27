@@ -3,7 +3,7 @@ import SwiftUI
 struct SidebarDrawer: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
-    @State private var renamingId: UUID?
+    @State private var renamingId: String?
     @State private var renameText = ""
 
     var body: some View {
@@ -18,15 +18,15 @@ struct SidebarDrawer: View {
                         .padding(.leading, 10)
                     Spacer()
                     Button {
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                            store.showDrawer = false
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            store.showSearch = true
                         }
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(OrbitColors.primaryText(scheme))
-                            .frame(width: 32, height: 32)
-                            .orbitCard(cornerRadius: 16)
+                            .frame(width: 34, height: 34)
+                            .orbitCard(cornerRadius: 17)
                     }
                     .buttonStyle(.plain)
                 }
@@ -70,13 +70,18 @@ struct SidebarDrawer: View {
                                     store.selectConversation(conv.id)
                                     store.showDrawer = false
                                 } label: {
-                                    HStack {
+                                    HStack(spacing: 8) {
                                         Text(conv.title)
                                             .font(.system(size: 14.5))
                                             .foregroundStyle(OrbitColors.primaryText(scheme))
                                             .lineLimit(1)
                                             .truncationMode(.tail)
                                         Spacer()
+                                        if conv.streaming == true {
+                                            Circle()
+                                                .fill(OrbitColors.accent)
+                                                .frame(width: 7, height: 7)
+                                        }
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 10)

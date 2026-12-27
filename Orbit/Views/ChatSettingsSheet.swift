@@ -39,7 +39,7 @@ struct ChatSettingsSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("MCP tools in this chat")
                                     .font(.system(size: 14.5, weight: .medium))
-                                Text("Use enabled remote HTTP/SSE servers")
+                                Text("Use enabled Hub MCP servers")
                                     .font(.system(size: 12))
                                     .foregroundStyle(OrbitColors.tertiaryText(scheme))
                             }
@@ -50,22 +50,24 @@ struct ChatSettingsSheet: View {
                     }
                     .orbitCard(cornerRadius: 16)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("System prompt for this chat")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(OrbitColors.secondaryText(scheme))
-                            .padding(.horizontal, 4)
-                        TextEditor(text: $systemPrompt)
-                            .scrollContentBackground(.hidden)
-                            .font(.system(size: 14.5))
-                            .foregroundStyle(OrbitColors.primaryText(scheme))
-                            .frame(minHeight: 140)
-                            .padding(10)
-                            .orbitCard(cornerRadius: 14)
-                        Text("Optional extra instructions for this chat only (appended after your Global system prompt in Settings).")
-                            .font(.system(size: 12))
-                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                            .padding(.horizontal, 4)
+                    if store.currentConversation != nil {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("System prompt for this chat")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(OrbitColors.secondaryText(scheme))
+                                .padding(.horizontal, 4)
+                            TextEditor(text: $systemPrompt)
+                                .scrollContentBackground(.hidden)
+                                .font(.system(size: 14.5))
+                                .foregroundStyle(OrbitColors.primaryText(scheme))
+                                .frame(minHeight: 140)
+                                .padding(10)
+                                .orbitCard(cornerRadius: 14)
+                            Text("Optional instructions for this chat only (appended after your Hub Global system prompt).")
+                                .font(.system(size: 12))
+                                .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                .padding(.horizontal, 4)
+                        }
                     }
 
                     Button {
@@ -93,9 +95,9 @@ struct ChatSettingsSheet: View {
                     thinking = conv.thinkingLevel
                     mcpEnabled = conv.mcpEnabled
                 } else {
-                    systemPrompt = store.settings.defaultSystemPrompt
-                    thinking = store.settings.defaultThinkingLevel
-                    mcpEnabled = store.settings.globalMCPEnabled
+                    systemPrompt = ""
+                    thinking = store.prefs.defaultThinkingLevel
+                    mcpEnabled = store.prefs.defaultMCPEnabled
                 }
             }
         }

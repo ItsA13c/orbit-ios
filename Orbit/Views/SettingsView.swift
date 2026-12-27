@@ -6,25 +6,16 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: AppStore
 
+    @State private var confirmSignOut = false
+    @State private var signingOut = false
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    sectionLabel("AI & Models")
+                    // Hub-synced settings
+                    sectionLabel("Hub")
                     VStack(spacing: 0) {
-                        navButton(icon: "cloud", title: "API providers", detail: store.providers.first?.name ?? "None") {
-                            store.activeSheet = .providers
-                        }
-                        divider
-                        navButton(
-                            icon: "puzzlepiece.extension",
-                            title: "MCP Servers",
-                            detail: "\(store.activeMCPServerCount) active",
-                            detailColor: store.activeMCPServerCount > 0 ? OrbitColors.green : OrbitColors.tertiaryText(scheme)
-                        ) {
-                            store.activeSheet = .mcpServers
-                        }
-                        divider
                         NavigationLink {
                             GlobalSystemPromptView()
                         } label: {
@@ -37,9 +28,9 @@ struct SettingsView: View {
                                     .font(.system(size: 15, weight: .medium))
                                     .foregroundStyle(OrbitColors.primaryText(scheme))
                                 Spacer()
-                                Text(store.settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Off" : "On")
+                                Text(store.globalSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Off" : "On")
                                     .font(.system(size: 13))
-                                    .foregroundStyle(store.settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? OrbitColors.tertiaryText(scheme) : OrbitColors.green)
+                                    .foregroundStyle(store.globalSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? OrbitColors.tertiaryText(scheme) : OrbitColors.green)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(OrbitColors.tertiaryText(scheme))
@@ -49,31 +40,21 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+
                         divider
-                        NavigationLink {
-                            InferenceDefaultsView()
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(OrbitColors.primaryText(scheme))
-                                    .frame(width: 22)
-                                Text("Inference defaults")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(OrbitColors.primaryText(scheme))
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 13)
-                            .contentShape(Rectangle())
+
+                        navButton(
+                            icon: "puzzlepiece.extension",
+                            title: "MCP Servers",
+                            detail: "\(store.activeMCPServerCount) active",
+                            detailColor: store.activeMCPServerCount > 0 ? OrbitColors.green : OrbitColors.tertiaryText(scheme)
+                        ) {
+                            store.activeSheet = .mcpServers
                         }
-                        .buttonStyle(.plain)
                     }
                     .orbitCard(cornerRadius: 16)
 
+                    // Device-local App settings
                     sectionLabel("App")
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
@@ -84,20 +65,20 @@ struct SettingsView: View {
                             Text("Theme")
                                 .font(.system(size: 15, weight: .medium))
                             Spacer()
-                            Picker("", selection: $store.settings.theme) {
+                            Picker("", selection: $store.prefs.theme) {
                                 ForEach(ThemeMode.allCases) { mode in
                                     Text(mode.label).tag(mode)
                                 }
                             }
                             .pickerStyle(.menu)
-                            .onChange(of: store.settings.theme) { _, _ in store.save() }
+                            .onChange(of: store.prefs.theme) { _, _ in store.saveLocalPrefs() }
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
 
                         divider
 
-                        Toggle(isOn: $store.settings.showTokenStats) {
+                        Toggle(isOn: $store.prefs.showTokenStats) {
                             HStack(spacing: 12) {
                                 Image(systemName: "speedometer")
                                     .font(.system(size: 15))
@@ -110,47 +91,129 @@ struct SettingsView: View {
                         .tint(OrbitColors.green)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)
-                        .onChange(of: store.settings.showTokenStats) { _, _ in store.save() }
+                        .onChange(of: store.prefs.showTokenStats) { _, _ in store.saveLocalPrefs() }
+                    }
+                    .orbitCard(cornerRadius: 16)
+
+                    // Legacy v0.1.8 migration (only if state.json exists on device)
+                    if store.hasLegacyState {
+                        sectionLabel("Migration")
+                        VStack(spacing: 0) {
+                            Button {
+                                Task { await store.migrateLegacyStateToHub() }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "arrow.up.doc")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(OrbitColors.accent)
+                                        .frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Migrate local chats to Hub")
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(OrbitColors.primaryText(scheme))
+                                        Text("\(store.legacyChatCount) chats found in legacy v0.1.x storage")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                    }
+                                    Spacer()
+                                    if store.isMigratingLegacy {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.isMigratingLegacy)
+
+                            divider
+
+                            Button {
+                                guard let fileURL = store.exportLegacyStateJSON() else { return }
+                                let av = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+                                UIApplication.shared.connectedScenes
+                                    .compactMap { $0 as? UIWindowScene }
+                                    .first?.windows.first?.rootViewController?
+                                    .present(av, animated: true)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                                        .frame(width: 22)
+                                    Text("Export legacy chats (JSON)")
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                                    Spacer()
+                                    Text("\(store.legacyChatCount)")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 13)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .orbitCard(cornerRadius: 16)
+                    }
+
+                    // Connection info & Sign Out
+                    sectionLabel("Connection")
+                    VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            Circle()
+                                .fill(OrbitColors.green)
+                                .frame(width: 8, height: 8)
+                                .padding(.horizontal, 7)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(store.currentUser?.username ?? "Paired device")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                Text(store.hubURL)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
 
                         divider
 
-                        Button {
-                            guard let fileURL = store.exportConversationsJSON() else { return }
-                            let av = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-                            UIApplication.shared.connectedScenes
-                                .compactMap { $0 as? UIWindowScene }
-                                .first?.windows.first?.rootViewController?
-                                .present(av, animated: true)
+                        Button(role: .destructive) {
+                            confirmSignOut = true
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "square.and.arrow.up")
+                                Image(systemName: "rectangle.portrait.and.arrow.right")
                                     .font(.system(size: 15))
-                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                    .foregroundStyle(OrbitColors.red)
                                     .frame(width: 22)
-                                Text("Export chats (JSON)")
+                                Text(signingOut ? "Signing out…" : "Sign out")
                                     .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                    .foregroundStyle(OrbitColors.red)
                                 Spacer()
-                                Text("\(store.conversations.count)")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                if signingOut {
+                                    ProgressView().controlSize(.small)
+                                }
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 13)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(signingOut)
                     }
                     .orbitCard(cornerRadius: 16)
 
-                    sectionLabel("App Icon (iOS 18+ Light / Dark / Tinted)")
-                    HStack(spacing: 10) {
-                        iconCard(bg: AnyShapeStyle(Color(red: 0.949, green: 0.949, blue: 0.941)), fg: Color(red: 0.067, green: 0.067, blue: 0.075), label: "Light")
-                        iconCard(bg: AnyShapeStyle(Color(red: 0.067, green: 0.067, blue: 0.075)), fg: Color(red: 0.961, green: 0.961, blue: 0.953), label: "Dark")
-                        iconCard(bg: AnyShapeStyle(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)), fg: .white, label: "Tinted")
-                    }
-
-                    Text("Orbit · v0.1.8")
+                    Text("Orbit · v0.2.0")
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)
@@ -166,23 +229,20 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .confirmationDialog("Sign out of Orbit Hub?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out & revoke device", role: .destructive) {
+                    signingOut = true
+                    Task {
+                        await store.signOut()
+                        signingOut = false
+                        dismiss()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This clears your Hub token on this iPhone and revokes this device on your Hub.")
+            }
         }
-    }
-
-    private func iconCard(bg: AnyShapeStyle, fg: Color, label: String) -> some View {
-        VStack(spacing: 7) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(bg)
-                .frame(width: 54, height: 54)
-                .overlay(OrbitMarkView(color: fg, size: 38))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(OrbitColors.border(scheme), lineWidth: 0.6))
-            Text(label)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(OrbitColors.secondaryText(scheme))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .orbitCard(cornerRadius: 16)
     }
 
     private func sectionLabel(_ title: String) -> some View {
@@ -223,133 +283,60 @@ struct SettingsView: View {
     }
 }
 
-struct InferenceDefaultsView: View {
-    @Environment(\.colorScheme) private var scheme
-    @EnvironmentObject private var store: AppStore
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(spacing: 12) {
-                    sliderRow("Temperature", value: $store.settings.temperature, range: 0...2, format: "%.2f")
-                    sliderRow("Top P", value: $store.settings.topP, range: 0.05...1, format: "%.2f")
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text("Fallback max tokens").font(.system(size: 14.5, weight: .medium))
-                            Spacer()
-                            Stepper("\(store.settings.maxTokens)", value: $store.settings.maxTokens, in: 256...32768, step: 256)
-                                .labelsHidden()
-                            Text("\(store.settings.maxTokens)")
-                                .font(.system(size: 14, design: .monospaced))
-                                .foregroundStyle(OrbitColors.secondaryText(scheme))
-                                .frame(width: 60, alignment: .trailing)
-                        }
-                        Text("When a model reports a context window, Orbit sends that as max_tokens and lets the server clamp it.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                    }
-                    HStack {
-                        Text("Default thinking").font(.system(size: 14.5, weight: .medium))
-                        Spacer()
-                        Picker("", selection: $store.settings.defaultThinkingLevel) {
-                            ForEach(ThinkingLevel.allCases) { lvl in
-                                Text(lvl.label).tag(lvl)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                    }
-                    Toggle(isOn: $store.settings.injectDateContext) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Inject date & time").font(.system(size: 14.5, weight: .medium))
-                            Text("Frozen at chat start to preserve KV cache")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                        }
-                    }
-                    .tint(OrbitColors.green)
-                }
-                .padding(14)
-                .orbitCard(cornerRadius: 16)
-                .onChange(of: store.settings) { _, _ in store.save() }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Global system prompt")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(OrbitColors.secondaryText(scheme))
-                        .padding(.horizontal, 4)
-                    TextEditor(text: $store.settings.defaultSystemPrompt)
-                        .scrollContentBackground(.hidden)
-                        .font(.system(size: 14))
-                        .foregroundStyle(OrbitColors.primaryText(scheme))
-                        .frame(minHeight: 110)
-                        .padding(10)
-                        .orbitCard(cornerRadius: 14)
-                    Text("Sent at the start of every conversation (right after the date/time line).")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                        .padding(.horizontal, 4)
-                }
-                .onChange(of: store.settings.defaultSystemPrompt) { _, _ in store.save() }
-            }
-            .padding(16)
-        }
-        .background(OrbitColors.bg(scheme).ignoresSafeArea())
-        .navigationTitle("Inference defaults")
-    }
-
-    private func sliderRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title).font(.system(size: 14.5, weight: .medium))
-                Spacer()
-                Text(String(format: format, value.wrappedValue))
-                    .font(.system(size: 13.5, design: .monospaced))
-                    .foregroundStyle(OrbitColors.secondaryText(scheme))
-            }
-            Slider(value: value, in: range)
-                .tint(OrbitColors.accent)
-        }
-    }
-}
-
 struct GlobalSystemPromptView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: AppStore
+
+    @State private var draft = ""
+    @State private var saving = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Applied immediately to every conversation (existing and new), right after the date/time line and before any per-chat system prompt.")
+                Text("Synced with your Orbit Hub and applied to every conversation across all your devices.")
                     .font(.system(size: 13))
                     .foregroundStyle(OrbitColors.secondaryText(scheme))
                     .padding(.horizontal, 4)
 
-                TextEditor(text: $store.settings.defaultSystemPrompt)
+                TextEditor(text: $draft)
                     .scrollContentBackground(.hidden)
                     .font(.system(size: 14.5))
                     .foregroundStyle(OrbitColors.primaryText(scheme))
                     .frame(minHeight: 220)
                     .padding(12)
                     .orbitCard(cornerRadius: 16)
-                    .onChange(of: store.settings.defaultSystemPrompt) { _, _ in store.save() }
 
-                Toggle(isOn: $store.settings.injectDateContext) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Inject date & time").font(.system(size: 14.5, weight: .medium))
-                        Text("Frozen at chat start to preserve KV cache")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                Button {
+                    saving = true
+                    Task {
+                        await store.updateGlobalSystemPrompt(draft)
+                        saving = false
+                        dismiss()
                     }
+                } label: {
+                    HStack {
+                        if saving { ProgressView().tint(scheme == .dark ? .black : .white) }
+                        Text(saving ? "Saving…" : "Save to Hub")
+                            .font(.system(size: 14.5, weight: .semibold))
+                    }
+                    .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Capsule().fill(scheme == .dark ? Color(red: 0.96, green: 0.96, blue: 0.95) : Color(red: 0.07, green: 0.07, blue: 0.08)))
                 }
-                .tint(OrbitColors.green)
-                .padding(14)
-                .orbitCard(cornerRadius: 16)
-                .onChange(of: store.settings.injectDateContext) { _, _ in store.save() }
+                .buttonStyle(.plain)
+                .disabled(saving)
 
-                if !store.settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button(role: .destructive) {
-                        store.settings.defaultSystemPrompt = ""
-                        store.save()
+                        draft = ""
+                        saving = true
+                        Task {
+                            await store.updateGlobalSystemPrompt("")
+                            saving = false
+                            dismiss()
+                        }
                     } label: {
                         Text("Clear global prompt")
                             .font(.system(size: 14, weight: .semibold))
@@ -366,5 +353,8 @@ struct GlobalSystemPromptView: View {
         .background(OrbitColors.bg(scheme).ignoresSafeArea())
         .navigationTitle("Global system prompt")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            draft = store.globalSystemPrompt
+        }
     }
 }

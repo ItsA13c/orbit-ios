@@ -31,96 +31,197 @@ enum ThinkingLevel: String, Codable, CaseIterable, Identifiable {
         case .high: return "High"
         }
     }
+    var reasoningEffortValue: String? {
+        switch self {
+        case .none: return nil
+        case .low: return "low"
+        case .medium: return "medium"
+        case .high: return "high"
+        }
+    }
+    static func from(reasoningEffort: String?) -> ThinkingLevel {
+        guard let effort = reasoningEffort?.lowercased() else { return .none }
+        return ThinkingLevel(rawValue: effort) ?? .none
+    }
 }
 
 enum MessageRole: String, Codable {
     case user, assistant, system, tool
 }
 
-struct ImageAttachment: Identifiable, Codable, Equatable {
-    var id: UUID = UUID()
-    var filename: String
-    var mimeType: String = "image/jpeg"
+struct ImageAttachment: Identifiable, Codable, Equatable, Hashable {
+    var id: String
+    var mimeType: String
+    var filename: String?
+
+    init(id: String, mimeType: String = "image/jpeg", filename: String? = nil) {
+        self.id = id
+        self.mimeType = mimeType
+        self.filename = filename
+    }
 }
 
-struct ToolCallRecord: Identifiable, Codable, Equatable {
+struct HubToolCall: Identifiable, Codable, Equatable {
     var id: String
-    var serverId: UUID
+    var name: String
     var serverName: String
-    var toolName: String
-    var wireName: String?
-    var argumentsJSON: String
-    var resultText: String?
-    var isError: Bool = false
-    var durationMs: Int?
-    var isCompleted: Bool { resultText != nil }
+    var args: String
+    var result: String? = nil
+    var durationMs: Int? = nil
+    var error: String? = nil
+
+    var isError: Bool {
+        if let e = error, !e.isEmpty { return true }
+        return false
+    }
+
+    var isCompleted: Bool {
+        result != nil || isError || durationMs != nil
+    }
 }
 
 struct GenerationStats: Codable, Equatable {
-    var tokensPerSecond: Double
-    var ttftSeconds: Double
-    var tokenCount: Int
+    var tokPerSec: Double? = nil
+    var ttftSec: Double? = nil
+    var tokens: Int? = nil
+    var durationSec: Double? = nil
 
     var formatted: String {
-        String(format: "%.1f tok/s · TTFT %.2f s · %d tokens", tokensPerSecond, ttftSeconds, tokenCount)
+        var parts: [String] = []
+        if let tps = tokPerSec {
+            parts.append(String(format: "%.1f tok/s", tps))
+        }
+        if let ttft = ttftSec {
+            parts.append(String(format: "TTFT %.2f s", ttft))
+        }
+        if let count = tokens {
+            parts.append("\(count) tokens")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
 struct ChatMessage: Identifiable, Codable, Equatable {
-    var id: UUID = UUID()
+    var id: String
     var role: MessageRole
     var content: String
     var reasoning: String?
-    var toolCalls: [ToolCallRecord]?
-    var toolCallId: String?
-    var toolName: String?
+    var toolCalls: [HubToolCall]?
     var attachments: [ImageAttachment]?
     var stats: GenerationStats?
-    var createdAt: Date = Date()
-}
+    var status: String?
+    var seq: Int?
+    var createdAt: Double?
 
-struct Conversation: Identifiable, Codable, Equatable {
-    var id: UUID = UUID()
-    var title: String
-    var messages: [ChatMessage] = []
-    var systemPrompt: String = ""
-    var thinkingLevel: ThinkingLevel = .none
-    var mcpEnabled: Bool = true
-    var modelId: String?
-    var providerId: UUID?
-    var createdAt: Date = Date()
-    var updatedAt: Date = Date()
-}
-
-struct ProviderConfig: Identifiable, Codable, Equatable {
-    var id: UUID = UUID()
-    var name: String
-    var baseURL: String
-    var hasAPIKey: Bool = false
-    var cachedModels: [ModelEntry] = []
-    var lastRefreshed: Date?
-
-    var normalizedBaseURL: String {
-        var trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        while trimmed.hasSuffix("/") { trimmed.removeLast() }
-        return trimmed
-    }
-
-    var modelsURL: URL? {
-        guard !normalizedBaseURL.isEmpty else { return nil }
-        return URL(string: "\(normalizedBaseURL)/models")
-    }
-
-    var chatCompletionsURL: URL? {
-        guard !normalizedBaseURL.isEmpty else { return nil }
-        return URL(string: "\(normalizedBaseURL)/chat/completions")
+    init(
+        id: String = UUID().uuidString,
+        role: MessageRole,
+        content: String,
+        reasoning: String? = nil,
+        toolCalls: [HubToolCall]? = nil,
+        attachments: [ImageAttachment]? = nil,
+        stats: GenerationStats? = nil,
+        status: String? = "done",
+        seq: Int? = nil,
+        createdAt: Double? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.reasoning = reasoning
+        self.toolCalls = toolCalls
+        self.attachments = attachments
+        self.stats = stats
+        self.status = status
+        self.seq = seq
+        self.createdAt = createdAt
     }
 }
 
-struct ModelEntry: Identifiable, Codable, Equatable {
+struct ConversationSummary: Identifiable, Codable, Equatable {
     var id: String
-    var contextLength: Int?
-    var supportsVision: Bool = false
+    var title: String
+    var providerId: String? = nil
+    var modelId: String? = nil
+    var systemPrompt: String? = nil
+    var reasoningEffort: String? = nil
+    var temperature: Double? = nil
+    var mcpEnabled: Bool? = nil
+    var streaming: Bool? = nil
+    var createdAt: Double? = nil
+    var updatedAt: Double? = nil
+}
+
+struct ConversationDetail: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var providerId: String?
+    var modelId: String?
+    var systemPrompt: String
+    var reasoningEffort: String?
+    var temperature: Double?
+    var mcpEnabled: Bool
+    var streaming: Bool
+    var createdAt: Double?
+    var updatedAt: Double?
+    var messages: [ChatMessage]
+
+    var thinkingLevel: ThinkingLevel {
+        ThinkingLevel.from(reasoningEffort: reasoningEffort)
+    }
+
+    var asSummary: ConversationSummary {
+        ConversationSummary(
+            id: id,
+            title: title,
+            providerId: providerId,
+            modelId: modelId,
+            systemPrompt: systemPrompt,
+            reasoningEffort: reasoningEffort,
+            temperature: temperature,
+            mcpEnabled: mcpEnabled,
+            streaming: streaming,
+            createdAt: createdAt,
+            updatedAt: updatedAt
+        )
+    }
+}
+
+struct HubModel: Identifiable, Codable, Equatable, Hashable {
+    var id: String
+    var providerId: String
+    var providerName: String? = nil
+    var contextLength: Int? = nil
+    var ownedBy: String? = nil
+    var alias: String? = nil
+    var displayName: String? = nil
+    var pinned: Bool? = nil
+    var hidden: Bool? = nil
+    var supportsVision: Bool? = nil
+    var inputModalities: [String]? = nil
+
+    var uniqueKey: String { "\(providerId)::\(id)" }
+
+    var resolvedDisplayName: String {
+        if let d = displayName, !d.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return d
+        }
+        if let a = alias, !a.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return a
+        }
+        return id
+    }
+
+    var isPinned: Bool { pinned ?? false }
+    var isHidden: Bool { hidden ?? false }
+
+    var allowsImages: Bool {
+        if supportsVision == true { return true }
+        if let mods = inputModalities, mods.contains(where: { $0.lowercased() == "image" }) {
+            return true
+        }
+        return false
+    }
 
     var contextLabel: String? {
         guard let ctx = contextLength, ctx > 0 else { return nil }
@@ -129,6 +230,20 @@ struct ModelEntry: Identifiable, Codable, Equatable {
         }
         return "\(ctx) ctx"
     }
+}
+
+struct HubProviderModels: Identifiable, Codable, Equatable {
+    var id: String { providerId }
+    var providerId: String
+    var providerName: String
+    var error: String?
+    var latencyMs: Int?
+    var models: [HubModel]
+}
+
+struct HubModelsResponse: Codable {
+    var providers: [HubProviderModels]?
+    var models: [HubModel]
 }
 
 enum MCPTransport: String, Codable, CaseIterable, Identifiable {
@@ -146,40 +261,83 @@ enum MCPTransport: String, Codable, CaseIterable, Identifiable {
 struct MCPTool: Identifiable, Codable, Equatable {
     var id: String { name }
     var name: String
-    var description: String
-    var inputSchemaJSON: String
-    var isEnabled: Bool = true
+    var description: String? = nil
 }
 
 struct MCPServerConfig: Identifiable, Codable, Equatable {
-    var id: UUID = UUID()
+    var id: String
     var name: String
     var url: String
-    var transport: MCPTransport = .streamableHTTP
-    var isEnabled: Bool = true
-    var hasAuthHeader: Bool = false
-    var tools: [MCPTool] = []
-    var lastStatus: String?
-    var lastSynced: Date?
+    var transport: MCPTransport
+    var enabled: Bool
+    var hasAuth: Bool? = nil
+    var tools: [MCPTool]? = nil
+    var lastError: String? = nil
+    var updatedAt: Double? = nil
 
-    var enabledTools: [MCPTool] {
-        isEnabled ? tools.filter { $0.isEnabled } : []
-    }
+    var toolList: [MCPTool] { tools ?? [] }
 }
 
-struct AppSettings: Codable, Equatable {
+struct SearchResult: Identifiable, Codable, Equatable {
+    var id: String { conversationId }
+    var conversationId: String
+    var title: String
+    var updatedAt: Double? = nil
+    var snippet: String? = nil
+    var score: Double? = nil
+}
+
+struct AuthUser: Codable, Equatable {
+    var id: String
+    var username: String
+    var via: String?
+}
+
+struct AuthMeResponse: Codable {
+    var authenticated: Bool
+    var hasOwner: Bool?
+    var user: AuthUser?
+    var deviceId: String?
+}
+
+struct HealthResponse: Codable {
+    var ok: Bool
+    var service: String?
+    var version: String?
+    var hasOwner: Bool?
+}
+
+struct HubSettingsResponse: Codable {
+    var host: String?
+    var port: Int?
+    var publicUrl: String?
+    var globalSystemPrompt: String?
+    var defaultProviderId: String?
+    var defaultModelId: String?
+}
+
+struct StreamEventPayload: Codable {
+    var type: String
+    var conversationId: String?
+    var messageId: String?
+    var delta: String?
+    var content: String?
+    var reasoning: String?
+    var toolCall: HubToolCall?
+    var toolCalls: [HubToolCall]?
+    var title: String?
+    var stats: GenerationStats?
+    var error: String?
+    var status: String?
+}
+
+struct LocalPreferences: Codable, Equatable {
     var theme: ThemeMode = .dark
     var showTokenStats: Bool = true
-    var defaultSystemPrompt: String = ""
-    var injectDateContext: Bool = true
-    var defaultThinkingLevel: ThinkingLevel = .none
-    var temperature: Double = 0.7
-    var topP: Double = 0.95
-    var maxTokens: Int = 4096
-    var globalMCPEnabled: Bool = true
-    var maxToolRounds: Int = 6
-    var selectedProviderId: UUID?
+    var selectedProviderId: String?
     var selectedModelId: String?
+    var defaultThinkingLevel: ThinkingLevel = .none
+    var defaultMCPEnabled: Bool = true
 
     init() {}
 
@@ -187,15 +345,9 @@ struct AppSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         theme = try c.decodeIfPresent(ThemeMode.self, forKey: .theme) ?? .dark
         showTokenStats = try c.decodeIfPresent(Bool.self, forKey: .showTokenStats) ?? true
-        defaultSystemPrompt = try c.decodeIfPresent(String.self, forKey: .defaultSystemPrompt) ?? ""
-        injectDateContext = try c.decodeIfPresent(Bool.self, forKey: .injectDateContext) ?? true
-        defaultThinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .defaultThinkingLevel) ?? .none
-        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
-        topP = try c.decodeIfPresent(Double.self, forKey: .topP) ?? 0.95
-        maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? 4096
-        globalMCPEnabled = try c.decodeIfPresent(Bool.self, forKey: .globalMCPEnabled) ?? true
-        maxToolRounds = try c.decodeIfPresent(Int.self, forKey: .maxToolRounds) ?? 6
-        selectedProviderId = try c.decodeIfPresent(UUID.self, forKey: .selectedProviderId)
+        selectedProviderId = try c.decodeIfPresent(String.self, forKey: .selectedProviderId)
         selectedModelId = try c.decodeIfPresent(String.self, forKey: .selectedModelId)
+        defaultThinkingLevel = try c.decodeIfPresent(ThinkingLevel.self, forKey: .defaultThinkingLevel) ?? .none
+        defaultMCPEnabled = try c.decodeIfPresent(Bool.self, forKey: .defaultMCPEnabled) ?? true
     }
 }

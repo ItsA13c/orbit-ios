@@ -4,728 +4,1264 @@ import UIKit
 
 enum ActiveSheet: Identifiable, Equatable {
     case modelPicker
-    case providers
-    case customEndpoint
     case chatSettings
     case mcpServers
     case settings
+    case editMessage(ChatMessage)
 
     var id: String {
         switch self {
         case .modelPicker: return "modelPicker"
-        case .providers: return "providers"
-        case .customEndpoint: return "customEndpoint"
         case .chatSettings: return "chatSettings"
         case .mcpServers: return "mcpServers"
         case .settings: return "settings"
+        case .editMessage(let msg): return "editMessage:\(msg.id)"
         }
     }
 }
 
-private struct PersistedState: Codable {
-    var conversations: [Conversation]
-    var providers: [ProviderConfig]
-    var mcpServers: [MCPServerConfig]
-    var settings: AppSettings
+struct PendingPairLink: Equatable {
+    var baseURL: String
+    var code: String
 }
 
 @MainActor
 final class AppStore: ObservableObject {
-    @Published var conversations: [Conversation] = []
-    @Published var currentConversationId: UUID?
-    @Published var providers: [ProviderConfig] = []
-    @Published var mcpServers: [MCPServerConfig] = []
-    @Published var settings: AppSettings = AppSettings()
+    // Auth & Hub connection
+    @Published var isCheckingAuth = false
+    @Published var isAuthenticated = false
+    @Published var hubURL: String = ""
+    @Published var hubToken: String?
+    @Published var deviceId: String?
+    @Published var currentUser: AuthUser?
+    @Published var pendingPairLink: PendingPairLink?
 
+    // Hub data
+    @Published var conversations: [ConversationSummary] = []
+    @Published var currentConversation: ConversationDetail?
+    @Published var models: [HubModel] = []
+    @Published var mcpServers: [MCPServerConfig] = []
+    @Published var globalSystemPrompt: String = ""
+    @Published var hubDefaultProviderId: String?
+    @Published var hubDefaultModelId: String?
+
+    // Local preferences
+    @Published var prefs: LocalPreferences = LocalPreferences()
+
+    // UI state
     @Published var isStreaming = false
+    @Published var isLoadingConversation = false
+    @Published var isSending = false
     @Published var errorBanner: String?
+    @Published var infoBanner: String?
     @Published var showDrawer = false
+    @Published var showSearch = false
     @Published var activeSheet: ActiveSheet?
 
-    private let chatClient = ChatClient()
-    private let mcpClient = MCPClient()
-    private var streamTask: Task<Void, Never>?
-    private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
+    // Legacy v0.1.8 migration
+    @Published var legacyStateURL: URL?
+    @Published var legacyChatCount: Int = 0
+    @Published var isMigratingLegacy = false
+    @Published var dismissMigrationBanner = false
 
     let isDemoMode: Bool
 
-    private var stateDir: URL {
+    private let hub = HubClient()
+    private let streamClient = HubStreamClient()
+    private var streamTask: Task<Void, Never>?
+    private var streamingConversationId: String?
+    private var flushTask: Task<Void, Never>?
+
+    // Pending delta batching for smooth 30fps updates
+    private var pendingContentDelta = ""
+    private var pendingReasoningDelta = ""
+    private var pendingTargetMessageId: String?
+
+    private var prefsURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = base.appendingPathComponent("Orbit", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        return dir.appendingPathComponent("prefs.json")
     }
-
-    private var imagesDir: URL {
-        let dir = stateDir.appendingPathComponent("images", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private var stateURL: URL { stateDir.appendingPathComponent("state.json") }
 
     init() {
         let args = ProcessInfo.processInfo.arguments
         self.isDemoMode = args.contains("-orbit-demo-mode")
+
+        hub.onUnauthorized = { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.isDemoMode, self.isAuthenticated else { return }
+                self.performLocalSignOut(message: "Your Hub session expired. Please pair or sign in again.")
+            }
+        }
+
         if isDemoMode {
             loadDemoFixtures(args: args)
         } else {
-            load()
+            loadLocalPrefs()
+            detectLegacyStateFile()
+            restoreSessionAndBootstrap()
         }
     }
 
-    var currentConversation: Conversation? {
-        guard let id = currentConversationId else { return nil }
-        return conversations.first { $0.id == id }
+    // MARK: - Derived Properties
+
+    var currentConversationId: String? {
+        currentConversation?.id
     }
 
-    var selectedProvider: ProviderConfig? {
-        if let pid = currentConversation?.providerId ?? settings.selectedProviderId,
-           let found = providers.first(where: { $0.id == pid }) {
-            return found
+    var visibleModels: [HubModel] {
+        models.filter { !$0.isHidden }
+    }
+
+    var pinnedModels: [HubModel] {
+        visibleModels.filter { $0.isPinned }
+    }
+
+    var nonPinnedModels: [HubModel] {
+        visibleModels.filter { !$0.isPinned }
+    }
+
+    var selectedModel: HubModel? {
+        let activeProvider = currentConversation?.providerId ?? prefs.selectedProviderId ?? hubDefaultProviderId
+        let activeModelId = currentConversation?.modelId ?? prefs.selectedModelId ?? hubDefaultModelId
+
+        if let mid = activeModelId {
+            if let pid = activeProvider,
+               let exact = visibleModels.first(where: { $0.id == mid && $0.providerId == pid }) {
+                return exact
+            }
+            if let byId = visibleModels.first(where: { $0.id == mid }) {
+                return byId
+            }
         }
-        return providers.first
+        return pinnedModels.first ?? visibleModels.first
     }
 
-    var selectedModelId: String {
-        currentConversation?.modelId ?? settings.selectedModelId ?? selectedProvider?.cachedModels.first?.id ?? "Select model"
+    var selectedModelDisplayName: String {
+        if let m = selectedModel {
+            return m.resolvedDisplayName
+        }
+        if let id = currentConversation?.modelId ?? prefs.selectedModelId ?? hubDefaultModelId {
+            return id
+        }
+        return "Select model"
+    }
+
+    var selectedModelAllowsImages: Bool {
+        selectedModel?.allowsImages ?? false
     }
 
     var activeMCPServerCount: Int {
-        mcpServers.filter { $0.isEnabled }.count
+        mcpServers.filter { $0.enabled }.count
     }
 
-    var allEnabledMCPTools: [(server: MCPServerConfig, tool: MCPTool)] {
-        guard settings.globalMCPEnabled else { return [] }
-        guard currentConversation?.mcpEnabled ?? true else { return [] }
-        return mcpServers.flatMap { srv in srv.enabledTools.map { (srv, $0) } }
+    var hasLegacyState: Bool {
+        legacyStateURL != nil
     }
 
-    var allAttachments: [ImageAttachment] {
-        conversations.flatMap { $0.messages }.flatMap { $0.attachments ?? [] }
-    }
+    // MARK: - Local Prefs
 
-    func imageURL(for attachment: ImageAttachment) -> URL {
-        imagesDir.appendingPathComponent(attachment.filename)
-    }
-
-    func saveImageData(_ data: Data) -> ImageAttachment? {
-        guard let ui = UIImage(data: data),
-              let jpeg = ui.jpegData(compressionQuality: 0.85) else { return nil }
-        let id = UUID()
-        let filename = "\(id.uuidString).jpg"
-        do {
-            try jpeg.write(to: imagesDir.appendingPathComponent(filename))
-            return ImageAttachment(id: id, filename: filename, mimeType: "image/jpeg")
-        } catch {
-            return nil
-        }
-    }
-
-    // MARK: - Persistence
-
-    func load() {
-        guard let data = try? Data(contentsOf: stateURL),
-              let saved = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+    private func loadLocalPrefs() {
+        guard let data = try? Data(contentsOf: prefsURL),
+              let saved = try? JSONDecoder().decode(LocalPreferences.self, from: data) else {
             return
         }
-        conversations = saved.conversations
-        providers = saved.providers
-        mcpServers = saved.mcpServers
-        settings = saved.settings
+        prefs = saved
     }
 
-    func save() {
+    func saveLocalPrefs() {
         guard !isDemoMode else { return }
-        let payload = PersistedState(
-            conversations: conversations,
-            providers: providers,
-            mcpServers: mcpServers,
-            settings: settings
-        )
-        if let data = try? JSONEncoder().encode(payload) {
-            try? data.write(to: stateURL, options: [.atomic])
+        if let data = try? JSONEncoder().encode(prefs) {
+            try? data.write(to: prefsURL, options: [.atomic])
         }
     }
 
-    func exportConversationsJSON() -> URL? {
-        struct ExportMessage: Encodable {
-            let role: String
-            let content: String
-            let reasoning: String?
-            let createdAt: Int64
-        }
-        struct ExportConversation: Encodable {
-            let title: String
-            let modelId: String?
-            let systemPrompt: String
-            let createdAt: Int64
-            let messages: [ExportMessage]
-        }
-        struct ExportBundle: Encodable {
-            let version: Int
-            let source: String
-            let exportedAt: Int64
-            let conversations: [ExportConversation]
+    // MARK: - Auth & Bootstrap
+
+    private func restoreSessionAndBootstrap() {
+        let storedURL = KeychainStore.get(account: KeychainStore.hubURLAccount) ?? ""
+        let storedToken = KeychainStore.get(account: KeychainStore.hubTokenAccount)
+        let storedDeviceId = KeychainStore.get(account: KeychainStore.hubDeviceIdAccount)
+        let storedUsername = KeychainStore.get(account: KeychainStore.hubUsernameAccount)
+
+        guard !storedURL.isEmpty, let token = storedToken, !token.isEmpty else {
+            isAuthenticated = false
+            return
         }
 
-        let bundle = ExportBundle(
-            version: 1,
-            source: "orbit-ios-0.1.8",
-            exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
-            conversations: conversations.map { conv in
-                ExportConversation(
-                    title: conv.title,
-                    modelId: conv.modelId,
-                    systemPrompt: conv.systemPrompt,
-                    createdAt: Int64(conv.createdAt.timeIntervalSince1970 * 1000),
-                    messages: conv.messages.compactMap { msg in
-                        guard msg.role != .system else { return nil }
-                        return ExportMessage(
-                            role: msg.role.rawValue,
-                            content: msg.content,
-                            reasoning: msg.reasoning,
-                            createdAt: Int64(msg.createdAt.timeIntervalSince1970 * 1000)
-                        )
-                    }
-                )
+        hubURL = HubClient.normalizeBaseURL(storedURL)
+        hubToken = token
+        deviceId = storedDeviceId
+        if let u = storedUsername, !u.isEmpty {
+            currentUser = AuthUser(id: "", username: u, via: "bearer")
+        }
+        hub.baseURL = hubURL
+        hub.token = token
+        isCheckingAuth = true
+
+        Task {
+            do {
+                let me = try await hub.fetchMe()
+                guard me.authenticated else {
+                    performLocalSignOut(message: "Session expired. Please sign in again.")
+                    isCheckingAuth = false
+                    return
+                }
+                if let u = me.user {
+                    currentUser = u
+                    KeychainStore.set(u.username, account: KeychainStore.hubUsernameAccount)
+                }
+                if let did = me.deviceId, !did.isEmpty {
+                    deviceId = did
+                    KeychainStore.set(did, account: KeychainStore.hubDeviceIdAccount)
+                }
+                isAuthenticated = true
+                isCheckingAuth = false
+                await refreshAllHubData()
+            } catch HubError.unauthorized {
+                performLocalSignOut(message: "Session expired. Please sign in again.")
+                isCheckingAuth = false
+            } catch {
+                // Network temporarily unreachable; keep token & show app with error banner
+                isAuthenticated = true
+                isCheckingAuth = false
+                errorBanner = "Could not reach Hub: \(error.localizedDescription)"
             }
+        }
+    }
+
+    func probeHub(url: String) async throws -> HealthResponse {
+        let normalized = HubClient.normalizeBaseURL(url)
+        return try await hub.probeHealth(baseURL: normalized)
+    }
+
+    func pairWithCode(baseURL: String, code: String) async throws {
+        let normalized = HubClient.normalizeBaseURL(baseURL)
+        let res = try await hub.claimPairingCode(
+            baseURL: normalized,
+            code: code,
+            deviceName: UIDevice.current.name
         )
+        await finishAuth(baseURL: normalized, token: res.token, deviceId: res.deviceId, user: nil)
+    }
 
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(bundle) else { return nil }
+    func loginWithPassword(baseURL: String, username: String, password: String) async throws {
+        let normalized = HubClient.normalizeBaseURL(baseURL)
+        let res = try await hub.login(
+            baseURL: normalized,
+            username: username,
+            password: password,
+            deviceName: UIDevice.current.name
+        )
+        guard let token = res.token, !token.isEmpty else {
+            throw HubError.invalidResponse("Hub did not return a device token.")
+        }
+        await finishAuth(baseURL: normalized, token: token, deviceId: res.deviceId, user: res.user)
+    }
 
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        let filename = "orbit-export-\(df.string(from: Date())).json"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+    private func finishAuth(baseURL: String, token: String, deviceId: String?, user: AuthUser?) async {
+        hubURL = baseURL
+        hubToken = token
+        self.deviceId = deviceId
+        currentUser = user
+        hub.baseURL = baseURL
+        hub.token = token
+
+        KeychainStore.set(baseURL, account: KeychainStore.hubURLAccount)
+        KeychainStore.set(token, account: KeychainStore.hubTokenAccount)
+        if let deviceId {
+            KeychainStore.set(deviceId, account: KeychainStore.hubDeviceIdAccount)
+        }
+        if let user {
+            KeychainStore.set(user.username, account: KeychainStore.hubUsernameAccount)
+        }
+
+        // Confirm /api/auth/me to pick up username & deviceId if missing
+        if let me = try? await hub.fetchMe() {
+            if let u = me.user {
+                currentUser = u
+                KeychainStore.set(u.username, account: KeychainStore.hubUsernameAccount)
+            }
+            if let did = me.deviceId, !did.isEmpty {
+                self.deviceId = did
+                KeychainStore.set(did, account: KeychainStore.hubDeviceIdAccount)
+            }
+        }
+
+        errorBanner = nil
+        pendingPairLink = nil
+        isAuthenticated = true
+        detectLegacyStateFile()
+        await refreshAllHubData()
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard let parsed = HubClient.parsePairURL(url) else { return }
+        if !isAuthenticated {
+            pendingPairLink = PendingPairLink(baseURL: parsed.baseURL, code: parsed.code)
+        } else {
+            infoBanner = "Already connected to a Hub. Sign out in Settings to pair a different device."
+        }
+    }
+
+    func signOut() async {
+        disconnectStreamLocally()
+        let currentDeviceId = deviceId
+        let hasToken = !(hubToken ?? "").isEmpty
+
+        if hasToken, let currentDeviceId, !currentDeviceId.isEmpty {
+            try? await hub.revokeDevice(id: currentDeviceId)
+        }
+        performLocalSignOut(message: nil)
+    }
+
+    private func performLocalSignOut(message: String?) {
+        disconnectStreamLocally()
+        KeychainStore.clearHubCredentials()
+        AuthenticatedImageLoader.shared.clearCache()
+        hubURL = ""
+        hubToken = nil
+        deviceId = nil
+        currentUser = nil
+        hub.baseURL = ""
+        hub.token = nil
+        conversations = []
+        currentConversation = nil
+        models = []
+        mcpServers = []
+        globalSystemPrompt = ""
+        isAuthenticated = false
+        isStreaming = false
+        showDrawer = false
+        showSearch = false
+        activeSheet = nil
+        errorBanner = message
+    }
+
+    // MARK: - Hub Data Sync
+
+    func refreshAllHubData() async {
+        guard isAuthenticated, !isDemoMode else { return }
+        async let c: Void = refreshConversations()
+        async let m: Void = refreshModels()
+        async let s: Void = refreshSettings()
+        async let p: Void = refreshMCPServers()
+        _ = await (c, m, s, p)
+    }
+
+    func refreshConversations() async {
+        guard isAuthenticated, !isDemoMode else { return }
         do {
-            try data.write(to: url, options: [.atomic])
-            return url
+            conversations = try await hub.fetchConversations()
+        } catch HubError.unauthorized {
+            // handled by hub.onUnauthorized
         } catch {
-            return nil
+            // keep existing list
+        }
+    }
+
+    func refreshModels() async {
+        guard isAuthenticated, !isDemoMode else { return }
+        do {
+            let res = try await hub.fetchModels()
+            models = res.models
+        } catch HubError.unauthorized {
+            // handled
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    func refreshSettings() async {
+        guard isAuthenticated, !isDemoMode else { return }
+        do {
+            let s = try await hub.fetchSettings()
+            globalSystemPrompt = s.globalSystemPrompt ?? ""
+            hubDefaultProviderId = s.defaultProviderId
+            hubDefaultModelId = s.defaultModelId
+        } catch {
+            // ignore non-fatal
+        }
+    }
+
+    func updateGlobalSystemPrompt(_ prompt: String) async {
+        globalSystemPrompt = prompt
+        guard isAuthenticated, !isDemoMode else { return }
+        do {
+            try await hub.updateSettings(globalSystemPrompt: prompt)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    func refreshMCPServers() async {
+        guard isAuthenticated, !isDemoMode else { return }
+        do {
+            mcpServers = try await hub.fetchMCPServers()
+        } catch {
+            // ignore non-fatal
         }
     }
 
     // MARK: - Conversations
 
     func startNewChat() {
-        stopStreaming()
-        currentConversationId = nil
+        disconnectStreamLocally()
+        currentConversation = nil
         errorBanner = nil
+        isStreaming = false
     }
 
-    func selectConversation(_ id: UUID) {
-        stopStreaming()
-        currentConversationId = id
+    func selectConversation(_ id: String) {
+        disconnectStreamLocally()
         errorBanner = nil
-    }
-
-    func deleteConversation(_ id: UUID) {
-        conversations.removeAll { $0.id == id }
-        if currentConversationId == id { currentConversationId = nil }
-        save()
-    }
-
-    func renameConversation(_ id: UUID, title: String) {
-        guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
-        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        conversations[idx].title = t
-        save()
-    }
-
-    func selectModel(_ modelId: String, provider: ProviderConfig) {
-        settings.selectedProviderId = provider.id
-        settings.selectedModelId = modelId
-        if let idx = currentConversationIndex {
-            conversations[idx].providerId = provider.id
-            conversations[idx].modelId = modelId
+        if isDemoMode {
+            if let existing = demoConversations.first(where: { $0.id == id }) {
+                currentConversation = existing
+                isStreaming = existing.streaming
+            }
+            return
         }
-        save()
+        isLoadingConversation = true
+        Task {
+            do {
+                let detail = try await hub.fetchConversation(id: id)
+                currentConversation = detail
+                isLoadingConversation = false
+                if detail.streaming {
+                    isStreaming = true
+                    subscribeToStream(conversationId: id)
+                } else {
+                    isStreaming = false
+                }
+            } catch {
+                isLoadingConversation = false
+                errorBanner = error.localizedDescription
+            }
+        }
+    }
+
+    func reloadCurrentConversation() async {
+        guard let id = currentConversation?.id, isAuthenticated, !isDemoMode else { return }
+        do {
+            let detail = try await hub.fetchConversation(id: id)
+            currentConversation = detail
+            if detail.streaming {
+                isStreaming = true
+                if streamTask == nil || streamingConversationId != id {
+                    subscribeToStream(conversationId: id)
+                }
+            } else {
+                isStreaming = false
+            }
+        } catch {
+            // non-fatal
+        }
+    }
+
+    func deleteConversation(_ id: String) {
+        if currentConversation?.id == id {
+            disconnectStreamLocally()
+            currentConversation = nil
+            isStreaming = false
+        }
+        conversations.removeAll { $0.id == id }
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                try await hub.deleteConversation(id: id)
+            } catch {
+                errorBanner = error.localizedDescription
+                await refreshConversations()
+            }
+        }
+    }
+
+    func renameConversation(_ id: String, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let idx = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[idx].title = trimmed
+        }
+        if currentConversation?.id == id {
+            currentConversation?.title = trimmed
+        }
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                try await hub.updateConversation(id: id, title: trimmed)
+            } catch {
+                errorBanner = error.localizedDescription
+                await refreshConversations()
+            }
+        }
+    }
+
+    func selectModel(_ model: HubModel) {
+        prefs.selectedProviderId = model.providerId
+        prefs.selectedModelId = model.id
+        saveLocalPrefs()
+
+        if var conv = currentConversation {
+            conv.providerId = model.providerId
+            conv.modelId = model.id
+            currentConversation = conv
+            if let idx = conversations.firstIndex(where: { $0.id == conv.id }) {
+                conversations[idx].providerId = model.providerId
+                conversations[idx].modelId = model.id
+            }
+            guard !isDemoMode else { return }
+            Task {
+                try? await hub.updateConversation(id: conv.id, providerId: model.providerId, modelId: model.id)
+            }
+        }
     }
 
     func updateChatSettings(systemPrompt: String, thinking: ThinkingLevel, mcpEnabled: Bool) {
-        if let idx = currentConversationIndex {
-            conversations[idx].systemPrompt = systemPrompt
-            conversations[idx].thinkingLevel = thinking
-            conversations[idx].mcpEnabled = mcpEnabled
-        } else {
-            settings.defaultSystemPrompt = systemPrompt
-            settings.defaultThinkingLevel = thinking
-            settings.globalMCPEnabled = mcpEnabled
-        }
-        save()
-    }
-
-    private var currentConversationIndex: Int? {
-        guard let id = currentConversationId else { return nil }
-        return conversations.firstIndex { $0.id == id }
-    }
-
-    // MARK: - Providers
-
-    func addOrUpdateProvider(name: String, baseURL: String, apiKey: String) async throws -> ProviderConfig {
-        var provider = ProviderConfig(
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Custom" : name.trimmingCharacters(in: .whitespacesAndNewlines),
-            baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            hasAPIKey: !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        )
-        let models = try await chatClient.fetchModels(provider: provider, apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines))
-        provider.cachedModels = models
-        provider.lastRefreshed = Date()
-        KeychainStore.set(apiKey, account: KeychainStore.providerKeyAccount(provider.id))
-        providers.append(provider)
-        if settings.selectedProviderId == nil {
-            settings.selectedProviderId = provider.id
-            settings.selectedModelId = models.first?.id
-        }
-        save()
-        return provider
-    }
-
-    func refreshModels(for providerId: UUID) async {
-        guard let idx = providers.firstIndex(where: { $0.id == providerId }) else { return }
-        let key = KeychainStore.get(account: KeychainStore.providerKeyAccount(providerId))
-        do {
-            let models = try await chatClient.fetchModels(provider: providers[idx], apiKey: key)
-            providers[idx].cachedModels = models
-            providers[idx].lastRefreshed = Date()
-            if settings.selectedProviderId == providerId, settings.selectedModelId == nil {
-                settings.selectedModelId = models.first?.id
+        if var conv = currentConversation {
+            conv.systemPrompt = systemPrompt
+            conv.reasoningEffort = thinking.reasoningEffortValue
+            conv.mcpEnabled = mcpEnabled
+            currentConversation = conv
+            guard !isDemoMode else { return }
+            Task {
+                do {
+                    try await hub.updateConversation(
+                        id: conv.id,
+                        systemPrompt: systemPrompt,
+                        reasoningEffort: .some(thinking.reasoningEffortValue),
+                        mcpEnabled: mcpEnabled
+                    )
+                } catch {
+                    errorBanner = error.localizedDescription
+                }
             }
-            save()
-        } catch {
-            errorBanner = error.localizedDescription
-        }
-    }
-
-    func deleteProvider(_ id: UUID) {
-        KeychainStore.delete(account: KeychainStore.providerKeyAccount(id))
-        providers.removeAll { $0.id == id }
-        if settings.selectedProviderId == id {
-            settings.selectedProviderId = providers.first?.id
-            settings.selectedModelId = providers.first?.cachedModels.first?.id
-        }
-        save()
-    }
-
-    // MARK: - MCP Servers
-
-    func saveMCPServer(_ server: MCPServerConfig, authHeader: String?) async throws {
-        var srv = server
-        if let auth = authHeader {
-            KeychainStore.set(auth, account: KeychainStore.mcpAuthAccount(srv.id))
-            srv.hasAuthHeader = !auth.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        let effectiveAuth = authHeader ?? KeychainStore.get(account: KeychainStore.mcpAuthAccount(srv.id))
-        let tools = try await mcpClient.discoverTools(server: srv, authHeader: effectiveAuth)
-        srv.tools = tools
-        srv.lastSynced = Date()
-        srv.lastStatus = "Connected · \(tools.count) tools"
-        if let idx = mcpServers.firstIndex(where: { $0.id == srv.id }) {
-            mcpServers[idx] = srv
         } else {
-            mcpServers.append(srv)
+            prefs.defaultThinkingLevel = thinking
+            prefs.defaultMCPEnabled = mcpEnabled
+            saveLocalPrefs()
         }
-        save()
     }
 
-    func refreshMCPServer(_ id: UUID) async {
-        guard let idx = mcpServers.firstIndex(where: { $0.id == id }) else { return }
-        let auth = KeychainStore.get(account: KeychainStore.mcpAuthAccount(id))
+    // MARK: - Search
+
+    func searchConversations(query: String) async -> [SearchResult] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if isDemoMode {
+            let low = trimmed.lowercased()
+            return conversations
+                .filter { $0.title.lowercased().contains(low) }
+                .map { SearchResult(conversationId: $0.id, title: $0.title, updatedAt: $0.updatedAt, snippet: "Matched in demo conversation") }
+        }
         do {
-            let tools = try await mcpClient.discoverTools(server: mcpServers[idx], authHeader: auth)
-            mcpServers[idx].tools = tools
-            mcpServers[idx].lastSynced = Date()
-            mcpServers[idx].lastStatus = "Connected · \(tools.count) tools"
-            save()
+            return try await hub.search(query: trimmed)
         } catch {
-            mcpServers[idx].lastStatus = "Error: \(error.localizedDescription)"
-            errorBanner = error.localizedDescription
+            return []
         }
     }
 
-    func deleteMCPServer(_ id: UUID) {
-        KeychainStore.delete(account: KeychainStore.mcpAuthAccount(id))
-        mcpServers.removeAll { $0.id == id }
-        save()
+    // MARK: - MCP Servers (Hub-backed)
+
+    func addMCPServer(name: String, url: String, transport: MCPTransport, authHeader: String?) async throws {
+        try await hub.createMCPServer(name: name, url: url, transport: transport, authHeader: authHeader, enabled: true)
+        await refreshMCPServers()
     }
 
-    func toggleMCPServer(_ id: UUID) {
+    func toggleMCPServer(_ id: String) {
         guard let idx = mcpServers.firstIndex(where: { $0.id == id }) else { return }
-        mcpServers[idx].isEnabled.toggle()
-        save()
+        let next = !mcpServers[idx].enabled
+        mcpServers[idx].enabled = next
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                try await hub.updateMCPServer(id: id, enabled: next)
+            } catch {
+                mcpServers[idx].enabled = !next
+                errorBanner = error.localizedDescription
+            }
+        }
     }
 
-    func toggleMCPTool(serverId: UUID, toolName: String) {
-        guard let sIdx = mcpServers.firstIndex(where: { $0.id == serverId }),
-              let tIdx = mcpServers[sIdx].tools.firstIndex(where: { $0.name == toolName }) else { return }
-        mcpServers[sIdx].tools[tIdx].isEnabled.toggle()
-        save()
+    func refreshMCPServer(_ id: String) async {
+        guard !isDemoMode else { return }
+        do {
+            try await hub.refreshMCPServer(id: id)
+            await refreshMCPServers()
+        } catch {
+            errorBanner = error.localizedDescription
+            await refreshMCPServers()
+        }
     }
 
-    // MARK: - Chat Streaming + MCP Loop
+    func deleteMCPServer(_ id: String) {
+        mcpServers.removeAll { $0.id == id }
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                try await hub.deleteMCPServer(id: id)
+            } catch {
+                errorBanner = error.localizedDescription
+                await refreshMCPServers()
+            }
+        }
+    }
+
+    // MARK: - Image Uploads
+
+    func uploadImageData(_ data: Data) async throws -> ImageAttachment {
+        guard let ui = UIImage(data: data),
+              let jpeg = ui.jpegData(compressionQuality: 0.85) else {
+            throw HubError.invalidResponse("Could not process image.")
+        }
+        if isDemoMode {
+            return ImageAttachment(id: "demo_\(UUID().uuidString)", mimeType: "image/jpeg", filename: "photo.jpg")
+        }
+        let att = try await hub.uploadImage(data: jpeg, filename: "photo.jpg", mimeType: "image/jpeg")
+        AuthenticatedImageLoader.shared.storeLocalImage(ui, data: jpeg, baseURL: hubURL, uploadId: att.id)
+        return att
+    }
+
+    // MARK: - Sending, Editing, Regenerating, Stopping
 
     func sendMessage(text: String, attachments: [ImageAttachment] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
-        guard let provider = selectedProvider else {
-            activeSheet = .customEndpoint
-            return
-        }
-        let model = currentConversation?.modelId ?? settings.selectedModelId ?? provider.cachedModels.first?.id
-        guard let modelId = model, !modelId.isEmpty else {
+        guard !isDemoMode else { return }
+        guard let model = selectedModel else {
             activeSheet = .modelPicker
             return
         }
 
         errorBanner = nil
+        isSending = true
 
-        if currentConversationId == nil {
-            let title = trimmed.isEmpty ? "Image chat" : String(trimmed.prefix(40))
-            let conv = Conversation(
-                title: title,
-                messages: [],
-                systemPrompt: "",
-                thinkingLevel: settings.defaultThinkingLevel,
-                mcpEnabled: settings.globalMCPEnabled,
-                modelId: modelId,
-                providerId: provider.id
-            )
-            conversations.insert(conv, at: 0)
-            currentConversationId = conv.id
-        }
-
-        guard let cIdx = currentConversationIndex else { return }
-        let userMsg = ChatMessage(role: .user, content: trimmed, attachments: attachments.isEmpty ? nil : attachments)
-        conversations[cIdx].messages.append(userMsg)
-        conversations[cIdx].updatedAt = Date()
-        let convId = conversations[cIdx].id
-        save()
-
-        let apiKey = KeychainStore.get(account: KeychainStore.providerKeyAccount(provider.id))
-        let thinking = conversations[cIdx].thinkingLevel
-
-        isStreaming = true
-        beginStreamBackgroundTask()
-        streamTask = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                self.isStreaming = false
-                self.streamTask = nil
-                self.endStreamBackgroundTask()
-                self.save()
-            }
-
-            let activeTools = self.allEnabledMCPTools
-            var toolMap: [String: (MCPServerConfig, MCPTool)] = [:]
-            var openAITools: [[String: Any]] = []
-            for (srv, tool) in activeTools {
-                let wireName = self.wireToolName(server: srv, tool: tool)
-                toolMap[wireName] = (srv, tool)
-                let paramsObj: Any = (try? JSONSerialization.jsonObject(with: Data(tool.inputSchemaJSON.utf8))) ?? ["type": "object", "properties": [String: Any]()]
-                openAITools.append([
-                    "type": "function",
-                    "function": [
-                        "name": wireName,
-                        "description": "[\(srv.name)] \(tool.description)",
-                        "parameters": paramsObj
-                    ]
-                ])
-            }
-
-            var rounds = 0
-            while rounds < max(1, self.settings.maxToolRounds) && !Task.isCancelled {
-                rounds += 1
-                guard let idx = self.conversations.firstIndex(where: { $0.id == convId }) else { return }
-                let payloadMessages = self.buildOpenAIMessages(conversation: self.conversations[idx])
-                let placeholder = ChatMessage(role: .assistant, content: "", reasoning: nil)
-                self.conversations[idx].messages.append(placeholder)
-                let msgId = placeholder.id
-
-                let modelCtx = provider.cachedModels.first(where: { $0.id == modelId })?.contextLength
-                do {
-                    let result = try await self.chatClient.streamCompletion(
-                        provider: provider,
-                        apiKey: apiKey,
-                        model: modelId,
-                        modelContextLength: modelCtx,
-                        messages: payloadMessages,
-                        tools: openAITools,
-                        settings: self.settings,
-                        thinkingLevel: thinking
-                    ) { content, reasoning in
-                        Task { @MainActor in
-                            guard let ci = self.conversations.firstIndex(where: { $0.id == convId }),
-                                  let mi = self.conversations[ci].messages.firstIndex(where: { $0.id == msgId }) else { return }
-                            self.conversations[ci].messages[mi].content = content
-                            self.conversations[ci].messages[mi].reasoning = reasoning.isEmpty ? nil : reasoning
-                        }
-                    }
-
-                    guard let ci = self.conversations.firstIndex(where: { $0.id == convId }),
-                          let mi = self.conversations[ci].messages.firstIndex(where: { $0.id == msgId }) else { return }
-                    self.conversations[ci].messages[mi].content = result.content
-                    self.conversations[ci].messages[mi].reasoning = result.reasoning.isEmpty ? nil : result.reasoning
-                    self.conversations[ci].messages[mi].stats = result.stats
-                    self.conversations[ci].updatedAt = Date()
-
-                    if result.toolCalls.isEmpty || Task.isCancelled {
-                        break
-                    }
-
-                    var records: [ToolCallRecord] = []
-                    for call in result.toolCalls {
-                        let mapped = toolMap[call.name]
-                        let serverName = mapped?.0.name ?? "MCP"
-                        let serverId = mapped?.0.id ?? UUID()
-                        let toolName = mapped?.1.name ?? call.name
-                        records.append(ToolCallRecord(
-                            id: call.id,
-                            serverId: serverId,
-                            serverName: serverName,
-                            toolName: toolName,
-                            wireName: call.name,
-                            argumentsJSON: call.arguments.isEmpty ? "{}" : call.arguments
-                        ))
-                    }
-                    self.conversations[ci].messages[mi].toolCalls = records
-
-                    for rIdx in records.indices {
-                        if Task.isCancelled { break }
-                        let call = result.toolCalls[rIdx]
-                        guard let (srv, tool) = toolMap[call.name] else {
-                            self.updateToolRecord(convId: convId, msgId: msgId, recordIdx: rIdx, text: "Tool not found or disabled.", isError: true, durationMs: 0)
-                            continue
-                        }
-                        let t0 = Date()
-                        let auth = KeychainStore.get(account: KeychainStore.mcpAuthAccount(srv.id))
-                        do {
-                            let res = try await self.mcpClient.callTool(server: srv, authHeader: auth, name: tool.name, argumentsJSON: call.arguments)
-                            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-                            self.updateToolRecord(convId: convId, msgId: msgId, recordIdx: rIdx, text: res.text, isError: res.isError, durationMs: ms)
-                            if let ci2 = self.conversations.firstIndex(where: { $0.id == convId }) {
-                                self.conversations[ci2].messages.append(ChatMessage(
-                                    role: .tool,
-                                    content: res.text,
-                                    toolCallId: call.id,
-                                    toolName: call.name
-                                ))
-                            }
-                        } catch {
-                            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-                            self.updateToolRecord(convId: convId, msgId: msgId, recordIdx: rIdx, text: error.localizedDescription, isError: true, durationMs: ms)
-                            if let ci2 = self.conversations.firstIndex(where: { $0.id == convId }) {
-                                self.conversations[ci2].messages.append(ChatMessage(
-                                    role: .tool,
-                                    content: "Error: \(error.localizedDescription)",
-                                    toolCallId: call.id,
-                                    toolName: call.name
-                                ))
-                            }
-                        }
-                    }
-                } catch {
-                    if !Task.isCancelled {
-                        self.errorBanner = error.localizedDescription
-                        if let ci = self.conversations.firstIndex(where: { $0.id == convId }),
-                           let mi = self.conversations[ci].messages.firstIndex(where: { $0.id == msgId }),
-                           self.conversations[ci].messages[mi].content.isEmpty {
-                            self.conversations[ci].messages.remove(at: mi)
-                        }
-                    }
-                    break
+        Task {
+            defer { isSending = false }
+            do {
+                var convId: String
+                if let existing = currentConversation {
+                    convId = existing.id
+                } else {
+                    let created = try await hub.createConversation(
+                        title: nil,
+                        providerId: model.providerId,
+                        modelId: model.id,
+                        systemPrompt: nil,
+                        reasoningEffort: prefs.defaultThinkingLevel.reasoningEffortValue,
+                        mcpEnabled: prefs.defaultMCPEnabled
+                    )
+                    convId = created.id
+                    let detail = ConversationDetail(
+                        id: created.id,
+                        title: created.title,
+                        providerId: created.providerId ?? model.providerId,
+                        modelId: created.modelId ?? model.id,
+                        systemPrompt: "",
+                        reasoningEffort: created.reasoningEffort ?? prefs.defaultThinkingLevel.reasoningEffortValue,
+                        temperature: nil,
+                        mcpEnabled: created.mcpEnabled ?? prefs.defaultMCPEnabled,
+                        streaming: false,
+                        createdAt: created.createdAt,
+                        updatedAt: created.updatedAt,
+                        messages: []
+                    )
+                    currentConversation = detail
+                    conversations.insert(detail.asSummary, at: 0)
                 }
+
+                // Optimistically append user message + assistant placeholder
+                let tempUserId = "tmp_u_\(UUID().uuidString)"
+                let tempAsstId = "tmp_a_\(UUID().uuidString)"
+                let nowMs = Date().timeIntervalSince1970 * 1000
+                if var conv = currentConversation, conv.id == convId {
+                    conv.messages.append(ChatMessage(
+                        id: tempUserId,
+                        role: .user,
+                        content: trimmed,
+                        attachments: attachments.isEmpty ? nil : attachments,
+                        status: "done",
+                        createdAt: nowMs
+                    ))
+                    conv.messages.append(ChatMessage(
+                        id: tempAsstId,
+                        role: .assistant,
+                        content: "",
+                        status: "streaming",
+                        createdAt: nowMs
+                    ))
+                    conv.streaming = true
+                    currentConversation = conv
+                }
+
+                let res = try await hub.sendMessage(
+                    conversationId: convId,
+                    content: trimmed,
+                    providerId: model.providerId,
+                    modelId: model.id,
+                    attachments: attachments.isEmpty ? nil : attachments
+                )
+
+                // Replace temporary IDs with server IDs
+                if var conv = currentConversation, conv.id == convId {
+                    if let uid = res.userMessageId,
+                       let idx = conv.messages.firstIndex(where: { $0.id == tempUserId }) {
+                        conv.messages[idx].id = uid
+                    }
+                    if let aid = res.assistantMessageId,
+                       let idx = conv.messages.firstIndex(where: { $0.id == tempAsstId }) {
+                        conv.messages[idx].id = aid
+                    }
+                    currentConversation = conv
+                }
+
+                setConversationStreamingFlag(convId, true)
+                isStreaming = true
+                subscribeToStream(conversationId: convId)
+            } catch HubError.conflict {
+                errorBanner = "A response is already generating for this chat."
+                await reloadCurrentConversation()
+            } catch {
+                errorBanner = error.localizedDescription
+                await reloadCurrentConversation()
             }
         }
+    }
+
+    func editMessage(messageId: String, content: String, attachments: [ImageAttachment]) async throws {
+        guard let convId = currentConversation?.id else { return }
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        guard !isDemoMode else { return }
+
+        disconnectStreamLocally()
+        errorBanner = nil
+
+        let model = selectedModel
+        let _ = try await hub.editMessage(
+            conversationId: convId,
+            messageId: messageId,
+            content: trimmed,
+            providerId: model?.providerId,
+            modelId: model?.id,
+            attachments: attachments
+        )
+        await reloadCurrentConversation()
+        setConversationStreamingFlag(convId, true)
+        isStreaming = true
+        subscribeToStream(conversationId: convId)
     }
 
     func regenerateLast() {
-        guard !isStreaming, let idx = currentConversationIndex else { return }
-        while let last = conversations[idx].messages.last, last.role == .assistant || last.role == .tool {
-            conversations[idx].messages.removeLast()
+        guard let convId = currentConversation?.id, !isStreaming else { return }
+        guard !isDemoMode else { return }
+        errorBanner = nil
+        let model = selectedModel
+
+        Task {
+            do {
+                let _ = try await hub.regenerate(
+                    conversationId: convId,
+                    providerId: model?.providerId,
+                    modelId: model?.id
+                )
+                await reloadCurrentConversation()
+                setConversationStreamingFlag(convId, true)
+                isStreaming = true
+                subscribeToStream(conversationId: convId)
+            } catch HubError.conflict {
+                await reloadCurrentConversation()
+            } catch {
+                errorBanner = error.localizedDescription
+            }
         }
-        guard let lastUser = conversations[idx].messages.last, lastUser.role == .user else { return }
-        conversations[idx].messages.removeLast()
-        sendMessage(text: lastUser.content, attachments: lastUser.attachments ?? [])
     }
 
-    func stopStreaming() {
+    func stopGeneration() {
+        guard let convId = currentConversation?.id else { return }
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                try await hub.stopGeneration(conversationId: convId)
+            } catch {
+                // ignore
+            }
+            disconnectStreamLocally()
+            isStreaming = false
+            setConversationStreamingFlag(convId, false)
+            await reloadCurrentConversation()
+        }
+    }
+
+    // MARK: - SSE Streaming (Disconnect NEVER cancels server generation!)
+
+    private func disconnectStreamLocally() {
+        flushPendingDeltas()
+        flushTask?.cancel()
+        flushTask = nil
         streamTask?.cancel()
         streamTask = nil
-        isStreaming = false
-        endStreamBackgroundTask()
+        streamingConversationId = nil
+        pendingContentDelta = ""
+        pendingReasoningDelta = ""
+        pendingTargetMessageId = nil
     }
+
+    private func subscribeToStream(conversationId: String) {
+        disconnectStreamLocally()
+        guard let token = hubToken, !token.isEmpty, !hubURL.isEmpty else { return }
+
+        streamingConversationId = conversationId
+        let baseURL = hubURL
+        isStreaming = true
+
+        streamTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.streamClient.subscribe(
+                    baseURL: baseURL,
+                    token: token,
+                    conversationId: conversationId
+                ) { [weak self] event in
+                    Task { @MainActor [weak self] in
+                        self?.handleStreamEvent(event, for: conversationId)
+                    }
+                }
+                if !Task.isCancelled {
+                    self.flushPendingDeltas()
+                    self.isStreaming = false
+                    self.setConversationStreamingFlag(conversationId, false)
+                    await self.reloadAfterStreamEnd(conversationId: conversationId)
+                }
+            } catch is CancellationError {
+                // Local disconnect only (e.g. backgrounding or switching chat).
+                // Do NOT call /stop on the server.
+            } catch HubError.unauthorized {
+                self.performLocalSignOut(message: "Session expired. Please sign in again.")
+            } catch {
+                if !Task.isCancelled {
+                    self.flushPendingDeltas()
+                    self.isStreaming = false
+                    self.setConversationStreamingFlag(conversationId, false)
+                    await self.reloadAfterStreamEnd(conversationId: conversationId)
+                }
+            }
+        }
+    }
+
+    private func handleStreamEvent(_ evt: StreamEventPayload, for conversationId: String) {
+        guard currentConversation?.id == conversationId else { return }
+
+        switch evt.type {
+        case "snapshot":
+            pendingContentDelta = ""
+            pendingReasoningDelta = ""
+            pendingTargetMessageId = evt.messageId
+            let msgId = evt.messageId ?? ensureStreamingAssistantMessage()
+            updateAssistantMessage(id: msgId) { msg in
+                if let c = evt.content { msg.content = c }
+                if let r = evt.reasoning { msg.reasoning = r.isEmpty ? nil : r }
+                if let tcs = evt.toolCalls { msg.toolCalls = tcs }
+                if let s = evt.stats { msg.stats = s }
+                msg.status = evt.status ?? "streaming"
+            }
+
+        case "content_delta":
+            if let d = evt.delta, !d.isEmpty {
+                pendingTargetMessageId = evt.messageId
+                pendingContentDelta.append(d)
+                scheduleDeltaFlush()
+            }
+
+        case "reasoning_delta":
+            if let d = evt.delta, !d.isEmpty {
+                pendingTargetMessageId = evt.messageId
+                pendingReasoningDelta.append(d)
+                scheduleDeltaFlush()
+            }
+
+        case "tool_start":
+            flushPendingDeltas()
+            guard let tc = evt.toolCall else { return }
+            let msgId = evt.messageId ?? ensureStreamingAssistantMessage()
+            updateAssistantMessage(id: msgId) { msg in
+                var list = msg.toolCalls ?? []
+                if let idx = list.firstIndex(where: { $0.id == tc.id }) {
+                    list[idx] = tc
+                } else {
+                    list.append(tc)
+                }
+                msg.toolCalls = list
+            }
+
+        case "tool_done":
+            flushPendingDeltas()
+            guard let tc = evt.toolCall else { return }
+            let msgId = evt.messageId ?? ensureStreamingAssistantMessage()
+            updateAssistantMessage(id: msgId) { msg in
+                var list = msg.toolCalls ?? []
+                if let idx = list.firstIndex(where: { $0.id == tc.id }) {
+                    list[idx] = tc
+                } else {
+                    list.append(tc)
+                }
+                msg.toolCalls = list
+            }
+
+        case "title":
+            if let title = evt.title, !title.isEmpty {
+                currentConversation?.title = title
+                if let idx = conversations.firstIndex(where: { $0.id == conversationId }) {
+                    conversations[idx].title = title
+                }
+            }
+
+        case "stats":
+            flushPendingDeltas()
+            if let stats = evt.stats {
+                let msgId = evt.messageId ?? ensureStreamingAssistantMessage()
+                updateAssistantMessage(id: msgId) { msg in
+                    msg.stats = stats
+                }
+            }
+
+        case "error":
+            flushPendingDeltas()
+            if let err = evt.error, !err.isEmpty {
+                errorBanner = err
+            }
+            isStreaming = false
+            setConversationStreamingFlag(conversationId, false)
+            Task { await reloadAfterStreamEnd(conversationId: conversationId) }
+
+        case "done", "idle":
+            flushPendingDeltas()
+            isStreaming = false
+            setConversationStreamingFlag(conversationId, false)
+            Task { await reloadAfterStreamEnd(conversationId: conversationId) }
+
+        default:
+            break
+        }
+    }
+
+    private func scheduleDeltaFlush() {
+        guard flushTask == nil else { return }
+        flushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 33_000_000) // ~30fps
+            guard let self else { return }
+            self.flushTask = nil
+            self.flushPendingDeltas()
+        }
+    }
+
+    private func flushPendingDeltas() {
+        guard !pendingContentDelta.isEmpty || !pendingReasoningDelta.isEmpty else { return }
+        let contentChunk = pendingContentDelta
+        let reasoningChunk = pendingReasoningDelta
+        let targetId = pendingTargetMessageId
+        pendingContentDelta = ""
+        pendingReasoningDelta = ""
+
+        let msgId = targetId ?? ensureStreamingAssistantMessage()
+        updateAssistantMessage(id: msgId) { msg in
+            if !contentChunk.isEmpty {
+                msg.content.append(contentChunk)
+            }
+            if !reasoningChunk.isEmpty {
+                msg.reasoning = (msg.reasoning ?? "") + reasoningChunk
+            }
+        }
+    }
+
+    private func ensureStreamingAssistantMessage() -> String {
+        guard var conv = currentConversation else { return "" }
+        if let last = conv.messages.last, last.role == .assistant {
+            return last.id
+        }
+        let id = "tmp_a_\(UUID().uuidString)"
+        conv.messages.append(ChatMessage(id: id, role: .assistant, content: "", status: "streaming"))
+        currentConversation = conv
+        return id
+    }
+
+    private func updateAssistantMessage(id: String, mutate: (inout ChatMessage) -> Void) {
+        guard var conv = currentConversation else { return }
+        if let idx = conv.messages.firstIndex(where: { $0.id == id }) {
+            mutate(&conv.messages[idx])
+        } else if let idx = conv.messages.lastIndex(where: { $0.role == .assistant }) {
+            if !id.isEmpty { conv.messages[idx].id = id }
+            mutate(&conv.messages[idx])
+        } else {
+            var created = ChatMessage(id: id.isEmpty ? UUID().uuidString : id, role: .assistant, content: "", status: "streaming")
+            mutate(&created)
+            conv.messages.append(created)
+        }
+        currentConversation = conv
+    }
+
+    private func setConversationStreamingFlag(_ id: String, _ streaming: Bool) {
+        if currentConversation?.id == id {
+            currentConversation?.streaming = streaming
+        }
+        if let idx = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[idx].streaming = streaming
+        }
+    }
+
+    private func reloadAfterStreamEnd(conversationId: String) async {
+        streamTask = nil
+        streamingConversationId = nil
+        if currentConversation?.id == conversationId {
+            await reloadCurrentConversation()
+        }
+        await refreshConversations()
+    }
+
+    // MARK: - Scene Phase (Keep server generation running in background!)
 
     func handleScenePhase(_ phase: ScenePhase) {
-        if phase == .background || phase == .inactive {
-            save()
-            if isStreaming && backgroundTaskId == .invalid {
-                beginStreamBackgroundTask()
-            }
-        }
-    }
-
-    private func beginStreamBackgroundTask() {
-        endStreamBackgroundTask()
-        backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "cc.itsa13c.orbit.stream") { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.save()
-                self.endStreamBackgroundTask()
-            }
-        }
-    }
-
-    private func endStreamBackgroundTask() {
-        guard backgroundTaskId != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTaskId)
-        backgroundTaskId = .invalid
-    }
-
-    private func updateToolRecord(convId: UUID, msgId: UUID, recordIdx: Int, text: String, isError: Bool, durationMs: Int) {
-        guard let ci = conversations.firstIndex(where: { $0.id == convId }),
-              let mi = conversations[ci].messages.firstIndex(where: { $0.id == msgId }),
-              var list = conversations[ci].messages[mi].toolCalls,
-              recordIdx < list.count else { return }
-        list[recordIdx].resultText = text
-        list[recordIdx].isError = isError
-        list[recordIdx].durationMs = durationMs
-        conversations[ci].messages[mi].toolCalls = list
-    }
-
-    private func wireToolName(server: MCPServerConfig, tool: MCPTool) -> String {
-        let prefix = server.name.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "_", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        let base = prefix.isEmpty ? tool.name : "\(prefix)__\(tool.name)"
-        return String(base.prefix(64))
-    }
-
-    private func buildOpenAIMessages(conversation: Conversation) -> [[String: Any]] {
-        var out: [[String: Any]] = []
-        var systemParts: [String] = []
-        if settings.injectDateContext {
-            let df = DateFormatter()
-            df.locale = Locale(identifier: "en_US_POSIX")
-            df.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a zzz"
-            let stamp = df.string(from: conversation.createdAt)
-            let hasTools = settings.globalMCPEnabled && conversation.mcpEnabled && !allEnabledMCPTools.isEmpty
-            if hasTools {
-                systemParts.append(
-                    "Current date and time: \(stamp). Treat this date as authoritative; do not dismiss dates on or before today as future, fictional, or simulated. When asked about current events, recent releases, or anything that may have changed, call the available search/tool functions first and trust their dated results."
-                )
-            } else {
-                systemParts.append(
-                    "Current date and time: \(stamp). Treat this date as authoritative; do not dismiss dates on or before today as future, fictional, or simulated."
-                )
-            }
-        }
-        let globalSys = settings.defaultSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !globalSys.isEmpty {
-            systemParts.append(globalSys)
-        }
-        let sys = conversation.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !sys.isEmpty && sys != globalSys {
-            systemParts.append(sys)
-        }
-        if !systemParts.isEmpty {
-            out.append(["role": "system", "content": systemParts.joined(separator: "\n\n")])
-        }
-        for msg in conversation.messages {
-            switch msg.role {
-            case .system:
-                out.append(["role": "system", "content": msg.content])
-            case .user:
-                if let atts = msg.attachments, !atts.isEmpty {
-                    var parts: [[String: Any]] = []
-                    if !msg.content.isEmpty {
-                        parts.append(["type": "text", "text": msg.content])
-                    }
-                    for att in atts {
-                        if let data = try? Data(contentsOf: imageURL(for: att)) {
-                            parts.append([
-                                "type": "image_url",
-                                "image_url": ["url": "data:\(att.mimeType);base64,\(data.base64EncodedString())"]
-                            ])
-                        }
-                    }
-                    out.append(["role": "user", "content": parts])
-                } else {
-                    out.append(["role": "user", "content": msg.content])
+        guard isAuthenticated, !isDemoMode else { return }
+        switch phase {
+        case .background:
+            // Only disconnect local SSE reader. Server continues generating!
+            disconnectStreamLocally()
+        case .active:
+            Task {
+                await refreshConversations()
+                if currentConversation != nil {
+                    await reloadCurrentConversation()
                 }
-            case .assistant:
-                var obj: [String: Any] = ["role": "assistant", "content": msg.content]
-                if let tcs = msg.toolCalls, !tcs.isEmpty {
-                    obj["tool_calls"] = tcs.map { tc in
-                        [
-                            "id": tc.id,
-                            "type": "function",
-                            "function": [
-                                "name": tc.wireName ?? tc.toolName,
-                                "arguments": tc.argumentsJSON
-                            ]
-                        ]
-                    }
-                }
-                out.append(obj)
-            case .tool:
-                out.append([
-                    "role": "tool",
-                    "tool_call_id": msg.toolCallId ?? "",
-                    "content": msg.content
-                ])
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: - Legacy v0.1.8 state.json Detection & Migration
+
+    private func detectLegacyStateFile() {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            candidates.append(appSupport.appendingPathComponent("Orbit/state.json"))
+        }
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            candidates.append(docs.appendingPathComponent("state.json"))
+        }
+
+        for url in candidates where fm.fileExists(atPath: url.path) {
+            if let data = try? Data(contentsOf: url),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let convs = obj["conversations"] as? [[String: Any]],
+               !convs.isEmpty {
+                legacyStateURL = url
+                legacyChatCount = convs.count
+                return
             }
         }
-        return out
+        legacyStateURL = nil
+        legacyChatCount = 0
+    }
+
+    private func convertAppleTimestampToUnixMs(_ raw: Any?) -> Int64 {
+        let appleToUnix: Double = 978_307_200.0
+        if let num = raw as? Double {
+            if num > 1_000_000_000_000 { // already unix ms
+                return Int64(num)
+            }
+            if num > 1_000_000_000 { // already unix seconds
+                return Int64(num * 1000.0)
+            }
+            return Int64((num + appleToUnix) * 1000.0)
+        }
+        if let num = raw as? Int {
+            return convertAppleTimestampToUnixMs(Double(num))
+        }
+        return Int64(Date().timeIntervalSince1970 * 1000.0)
+    }
+
+    private func buildLegacyImportPayloadData() -> Data? {
+        guard let url = legacyStateURL,
+              let rawData = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any],
+              let rawConvs = root["conversations"] as? [[String: Any]] else {
+            return nil
+        }
+
+        var exportConvs: [[String: Any]] = []
+        for conv in rawConvs {
+            let title = (conv["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Imported chat"
+            let modelId = conv["modelId"] as? String
+            let systemPrompt = (conv["systemPrompt"] as? String) ?? ""
+            let createdAt = convertAppleTimestampToUnixMs(conv["createdAt"])
+            let rawMsgs = (conv["messages"] as? [[String: Any]]) ?? []
+
+            var exportMsgs: [[String: Any]] = []
+            for m in rawMsgs {
+                guard let role = m["role"] as? String else { continue }
+                // Skip system and duplicate tool rows
+                if role == "system" || role == "tool" { continue }
+                guard let content = m["content"] as? String else { continue }
+                var msgObj: [String: Any] = [
+                    "role": role,
+                    "content": content,
+                    "createdAt": convertAppleTimestampToUnixMs(m["createdAt"])
+                ]
+                if let reasoning = m["reasoning"] as? String, !reasoning.isEmpty {
+                    msgObj["reasoning"] = reasoning
+                }
+                exportMsgs.append(msgObj)
+            }
+
+            var convObj: [String: Any] = [
+                "title": title.isEmpty ? "Imported chat" : title,
+                "systemPrompt": systemPrompt,
+                "createdAt": createdAt,
+                "messages": exportMsgs
+            ]
+            if let modelId, !modelId.isEmpty {
+                convObj["modelId"] = modelId
+            }
+            exportConvs.append(convObj)
+        }
+
+        let bundle: [String: Any] = [
+            "version": 1,
+            "source": "orbit-ios-0.1.8-migration",
+            "exportedAt": Int64(Date().timeIntervalSince1970 * 1000.0),
+            "conversations": exportConvs
+        ]
+        return try? JSONSerialization.data(withJSONObject: bundle, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    func migrateLegacyStateToHub() async {
+        guard !isMigratingLegacy, let url = legacyStateURL else { return }
+        guard let payload = buildLegacyImportPayloadData() else {
+            errorBanner = "Could not read legacy local chats."
+            return
+        }
+        isMigratingLegacy = true
+        defer { isMigratingLegacy = false }
+
+        do {
+            let res = try await hub.importLegacyIOS(payloadData: payload)
+            let migratedURL = url.deletingLastPathComponent().appendingPathComponent("state.json.migrated")
+            try? FileManager.default.removeItem(at: migratedURL)
+            try? FileManager.default.moveItem(at: url, to: migratedURL)
+            legacyStateURL = nil
+            legacyChatCount = 0
+            let chats = res.importedChats ?? 0
+            infoBanner = "Migrated \(chats) \(chats == 1 ? "chat" : "chats") to your Hub."
+            await refreshConversations()
+        } catch {
+            errorBanner = "Migration failed: \(error.localizedDescription)"
+        }
+    }
+
+    func exportLegacyStateJSON() -> URL? {
+        guard let data = buildLegacyImportPayloadData() else { return nil }
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        let filename = "orbit-legacy-export-\(df.string(from: Date())).json"
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try data.write(to: outURL, options: [.atomic])
+            return outURL
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Demo fixtures for Simulator CI screenshots only
 
-    private func loadDemoFixtures(args: [String]) {
-        let p = ProviderConfig(
-            name: "PC",
-            baseURL: "https://strata.itsa13c.cc/v1",
-            hasAPIKey: true,
-            cachedModels: [
-                ModelEntry(id: "gemma4-uncensored", contextLength: 131072, supportsVision: true),
-                ModelEntry(id: "gemma-4-26b-a4b-qat-ud-q4_k_xl", contextLength: 131072, supportsVision: true),
-                ModelEntry(id: "gemma-4-26b-a4b-qat-udmerge-q4_k_xxl", contextLength: 131072, supportsVision: true),
-                ModelEntry(id: "qwen4-35b-a3b-abliterated-gsq-iq3_xxs", contextLength: 524288, supportsVision: true)
-            ]
-        )
-        providers = [p]
-        settings.selectedProviderId = p.id
-        settings.selectedModelId = "gemma4-uncensored"
+    private var demoConversations: [ConversationDetail] = []
 
-        let docsId = UUID()
-        let searchId = UUID()
+    private func loadDemoFixtures(args: [String]) {
+        isAuthenticated = true
+        hubURL = "https://hub.example.com"
+        deviceId = "dev_demo_iphone"
+        currentUser = AuthUser(id: "usr_demo", username: "alec", via: "bearer")
+        globalSystemPrompt = "Be concise, clear, and direct."
+
+        models = [
+            HubModel(
+                id: "gemma4-uncensored",
+                providerId: "strata",
+                providerName: "Strata PC",
+                contextLength: 131072,
+                alias: nil,
+                displayName: "Gemma 4 26B",
+                pinned: true,
+                hidden: false,
+                supportsVision: true,
+                inputModalities: ["text", "image"]
+            ),
+            HubModel(
+                id: "qwen4-35b-a3b-abliterated",
+                providerId: "strata",
+                providerName: "Strata PC",
+                contextLength: 524288,
+                alias: nil,
+                displayName: "Qwen 4 35B-A3B",
+                pinned: true,
+                hidden: false,
+                supportsVision: true,
+                inputModalities: ["text", "image"]
+            ),
+            HubModel(
+                id: "gemma-4-26b-a4b-qat-udmerge",
+                providerId: "strata",
+                providerName: "Strata PC",
+                contextLength: 131072,
+                alias: nil,
+                displayName: "Gemma 4 QAT Merge",
+                pinned: false,
+                hidden: false,
+                supportsVision: true,
+                inputModalities: ["text", "image"]
+            ),
+            HubModel(
+                id: "deepseek-r1-distill-32b",
+                providerId: "ollama",
+                providerName: "Ollama",
+                contextLength: 65536,
+                alias: nil,
+                displayName: "DeepSeek R1 32B",
+                pinned: false,
+                hidden: false,
+                supportsVision: false,
+                inputModalities: ["text"]
+            )
+        ]
+        prefs.selectedProviderId = "strata"
+        prefs.selectedModelId = "gemma4-uncensored"
+
         mcpServers = [
             MCPServerConfig(
-                id: searchId,
+                id: "mcp_search",
                 name: "Web Search",
                 url: "https://mcp.example.com/search",
                 transport: .streamableHTTP,
-                isEnabled: true,
-                hasAuthHeader: true,
+                enabled: true,
+                hasAuth: true,
                 tools: [
-                    MCPTool(name: "web_search", description: "Search the web and return concise snippets", inputSchemaJSON: "{}"),
-                    MCPTool(name: "fetch_url", description: "Fetch readable text from a URL", inputSchemaJSON: "{}")
-                ],
-                lastStatus: "Connected · 2 tools"
+                    MCPTool(name: "web_search", description: "Search the web and return concise snippets"),
+                    MCPTool(name: "fetch_url", description: "Fetch readable text from a URL")
+                ]
             ),
             MCPServerConfig(
-                id: docsId,
+                id: "mcp_docs",
                 name: "Strata Docs",
                 url: "https://mcp.example.com/docs/sse",
                 transport: .sse,
-                isEnabled: true,
-                hasAuthHeader: false,
+                enabled: true,
+                hasAuth: false,
                 tools: [
-                    MCPTool(name: "search_docs", description: "Query PolyStrata / Strata documentation", inputSchemaJSON: "{}"),
-                    MCPTool(name: "read_page", description: "Read a specific markdown doc page", inputSchemaJSON: "{}")
-                ],
-                lastStatus: "Connected · 2 tools"
+                    MCPTool(name: "search_docs", description: "Query PolyStrata / Strata documentation"),
+                    MCPTool(name: "read_page", description: "Read a specific markdown doc page")
+                ]
             )
         ]
 
@@ -757,17 +1293,16 @@ Checklist:
 
 ```swift
 struct Message: Identifiable {
-    let id: UUID
-    let text: String
-    let isUser: Bool
+    let id: String
+    let content: String
 }
 ```
 
 | Feature | Status | Notes |
 | :--- | :---: | ---: |
-| Streaming | Ready | SSE tokens |
+| Hub Sync | Live | SSE events |
 | MCP | Active | HTTP / SSE |
-| Vision | On | 1024 max |
+| Vision | On | Capability-gated |
 
 Inline math $E = mc^2$ and block math:
 $$
@@ -776,57 +1311,89 @@ $$
 
 ---
 
-A final short two-sentence closing paragraph showcasing Orbit's clean OLED typography.
+A final short closing paragraph showcasing Orbit Hub's clean OLED typography.
 """
 
-        let convMarkdown = Conversation(
+        let convMarkdown = ConversationDetail(
+            id: "chat_demo_md",
             title: "Markdown formatting showcase",
+            providerId: "strata",
+            modelId: "gemma4-uncensored",
+            systemPrompt: "",
+            reasoningEffort: nil,
+            temperature: nil,
+            mcpEnabled: true,
+            streaming: false,
+            createdAt: Date().timeIntervalSince1970 * 1000,
+            updatedAt: Date().timeIntervalSince1970 * 1000,
             messages: [
-                ChatMessage(role: .user, content: "Reply with a compact Markdown formatting showcase."),
+                ChatMessage(id: "m1", role: .user, content: "Reply with a compact Markdown formatting showcase."),
                 ChatMessage(
+                    id: "m2",
                     role: .assistant,
                     content: markdownSample,
-                    stats: GenerationStats(tokensPerSecond: 82.7, ttftSeconds: 0.42, tokenCount: 325)
+                    stats: GenerationStats(tokPerSec: 82.7, ttftSec: 0.42, tokens: 325, durationSec: 3.9)
                 )
-            ],
-            modelId: "gemma4-uncensored",
-            providerId: p.id
+            ]
         )
 
-        let convMCP = Conversation(
+        let convMCP = ConversationDetail(
+            id: "chat_demo_mcp",
             title: "Gemma 4 --kv int8 lookup (MCP)",
+            providerId: "strata",
+            modelId: "gemma4-uncensored",
+            systemPrompt: "",
+            reasoningEffort: "medium",
+            temperature: nil,
+            mcpEnabled: true,
+            streaming: false,
+            createdAt: Date().timeIntervalSince1970 * 1000 - 3600_000,
+            updatedAt: Date().timeIntervalSince1970 * 1000 - 3600_000,
             messages: [
-                ChatMessage(role: .user, content: "Check Strata docs for --kv int8 on Gemma 4 and tell me how much VRAM 128K uses."),
+                ChatMessage(id: "m3", role: .user, content: "Check Strata docs for --kv int8 on Gemma 4 and tell me how much VRAM 128K uses."),
                 ChatMessage(
+                    id: "m4",
                     role: .assistant,
                     content: "On **Gemma 4 26B-A4B**, only **5 of 30 layers** keep full global attention — the other 25 use a fixed 1,024-token sliding window.\n\nWith `--kv int8`, **128K context** uses about **1.33 GiB** of VRAM (roughly half of FP16's 2.50 GiB), with cosine similarity `0.99995` vs FP16.",
                     reasoning: "• Question asks about --kv int8 VRAM footprint on Gemma 4 26B-A4B at 128K.\n• Query Strata Docs MCP server first, then verify the 5 global layers math.",
                     toolCalls: [
-                        ToolCallRecord(
+                        HubToolCall(
                             id: "call_1",
-                            serverId: docsId,
+                            name: "search_docs",
                             serverName: "Strata Docs",
-                            toolName: "search_docs",
-                            argumentsJSON: "{\n  \"query\": \"gemma4 --kv int8 Q8_KV\"\n}",
-                            resultText: "docs/Q8_KV.md (https://github.com/simplexai-labs/PolyStrata/blob/main/docs/Q8_KV.md) — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale). cos(attend, attend_int8) = 0.99995.",
-                            isError: false,
-                            durationMs: 142
+                            args: "{\n  \"query\": \"gemma4 --kv int8 Q8_KV\"\n}",
+                            result: "docs/Q8_KV.md (https://github.com/simplexai-labs/PolyStrata/blob/main/docs/Q8_KV.md) — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale). cos(attend, attend_int8) = 0.99995.",
+                            durationMs: 142,
+                            error: nil
                         )
                     ],
-                    stats: GenerationStats(tokensPerSecond: 91.4, ttftSeconds: 0.51, tokenCount: 184)
+                    stats: GenerationStats(tokPerSec: 91.4, ttftSec: 0.51, tokens: 184, durationSec: 2.0)
                 )
-            ],
-            thinkingLevel: .medium,
-            modelId: "gemma4-uncensored",
-            providerId: p.id
+            ]
         )
 
-        conversations = [convMarkdown, convMCP]
+        let convStreaming = ConversationDetail(
+            id: "chat_demo_stream",
+            title: "Live benchmark summary",
+            providerId: "strata",
+            modelId: "qwen4-35b-a3b-abliterated",
+            systemPrompt: "",
+            reasoningEffort: "low",
+            temperature: nil,
+            mcpEnabled: true,
+            streaming: true,
+            createdAt: Date().timeIntervalSince1970 * 1000 - 7200_000,
+            updatedAt: Date().timeIntervalSince1970 * 1000 - 120_000,
+            messages: []
+        )
+
+        demoConversations = [convMarkdown, convMCP, convStreaming]
+        conversations = demoConversations.map { $0.asSummary }
 
         if args.contains("-orbit-screen-markdown") {
-            currentConversationId = convMarkdown.id
+            currentConversation = convMarkdown
         } else if args.contains("-orbit-screen-mcp-chat") {
-            currentConversationId = convMCP.id
+            currentConversation = convMCP
         } else if args.contains("-orbit-screen-models") {
             activeSheet = .modelPicker
         } else if args.contains("-orbit-screen-mcp-servers") {

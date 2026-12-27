@@ -9,11 +9,34 @@ struct RootView: View {
     @State private var inputText = ""
     @State private var pendingPhotos: [PhotosPickerItem] = []
     @State private var pendingAttachments: [ImageAttachment] = []
+    @State private var isUploadingImage = false
     @State private var showScrollToBottom = false
     @State private var autoFollow = true
     @FocusState private var composerFocused: Bool
 
     var body: some View {
+        Group {
+            if store.isCheckingAuth {
+                ZStack {
+                    OrbitColors.bg(scheme).ignoresSafeArea()
+                    VStack(spacing: 16) {
+                        OrbitMarkView(
+                            color: scheme == .dark ? .white : OrbitColors.primaryText(scheme),
+                            size: 86
+                        )
+                        ProgressView()
+                            .tint(OrbitColors.secondaryText(scheme))
+                    }
+                }
+            } else if !store.isAuthenticated {
+                PairingView()
+            } else {
+                authenticatedWorkspace
+            }
+        }
+    }
+
+    private var authenticatedWorkspace: some View {
         ZStack(alignment: .leading) {
             OrbitColors.bg(scheme).ignoresSafeArea()
 
@@ -104,20 +127,37 @@ struct RootView: View {
                     .transition(.move(edge: .leading))
                     .zIndex(30)
             }
+
+            // Full-screen Claude-style search overlay
+            if store.showSearch {
+                SearchView()
+                    .transition(.opacity)
+                    .zIndex(40)
+            }
         }
         .animation(.spring(response: 0.30, dampingFraction: 0.88), value: store.showDrawer)
+        .animation(.easeInOut(duration: 0.2), value: store.showSearch)
         .sheet(item: $store.activeSheet) { sheet in
             sheetView(for: sheet)
         }
         .onChange(of: pendingPhotos) { _, items in
+            guard !items.isEmpty else { return }
             Task {
+                isUploadingImage = true
+                defer {
+                    isUploadingImage = false
+                    pendingPhotos.removeAll()
+                }
                 for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self),
-                       let att = store.saveImageData(data) {
-                        pendingAttachments.append(att)
+                    do {
+                        if let data = try await item.loadTransferable(type: Data.self) {
+                            let att = try await store.uploadImageData(data)
+                            pendingAttachments.append(att)
+                        }
+                    } catch {
+                        store.errorBanner = error.localizedDescription
                     }
                 }
-                pendingPhotos.removeAll()
             }
         }
         .onChange(of: speech.errorMessage) { _, msg in
@@ -128,7 +168,7 @@ struct RootView: View {
     // MARK: - Top Bar
 
     private var floatingTopBar: some View {
-        VStack {
+        VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Button {
                     composerFocused = false
@@ -176,6 +216,31 @@ struct RootView: View {
             .padding(.horizontal, 14)
             .padding(.top, 6)
 
+            if let info = store.infoBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(OrbitColors.green)
+                    Text(info)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        store.infoBanner = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(OrbitColors.secondaryText(scheme))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .orbitGlass(cornerRadius: 14)
+                .padding(.horizontal, 14)
+            }
+
             if let err = store.errorBanner {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -199,7 +264,51 @@ struct RootView: View {
                 .padding(.vertical, 8)
                 .orbitGlass(cornerRadius: 14)
                 .padding(.horizontal, 14)
-                .padding(.top, 4)
+            }
+
+            if store.hasLegacyState && !store.dismissMigrationBanner && store.currentConversation == nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.up.doc")
+                        .font(.system(size: 14))
+                        .foregroundStyle(OrbitColors.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Import \(store.legacyChatCount) local v0.1.x \(store.legacyChatCount == 1 ? "chat" : "chats")")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(OrbitColors.primaryText(scheme))
+                        Text("Move older on-device chats into Orbit Hub.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(OrbitColors.secondaryText(scheme))
+                    }
+                    Spacer()
+                    Button {
+                        Task { await store.migrateLegacyStateToHub() }
+                    } label: {
+                        if store.isMigratingLegacy {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text("Import")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(OrbitColors.accent))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isMigratingLegacy)
+                    Button {
+                        store.dismissMigrationBanner = true
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .orbitGlass(cornerRadius: 14)
+                .padding(.horizontal, 14)
             }
 
             Spacer()
@@ -210,7 +319,11 @@ struct RootView: View {
 
     @ViewBuilder
     private var chatContent: some View {
-        if let conv = store.currentConversation, !conv.messages.isEmpty {
+        if store.isLoadingConversation {
+            ProgressView()
+                .tint(OrbitColors.secondaryText(scheme))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let conv = store.currentConversation, !conv.messages.isEmpty {
             let items = displayItems(from: conv.messages, isStreaming: store.isStreaming)
             GeometryReader { outerGeo in
                 ScrollViewReader { proxy in
@@ -303,15 +416,16 @@ struct RootView: View {
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.6)
                     .foregroundStyle(OrbitColors.primaryText(scheme))
-                if let prov = store.selectedProvider {
-                    Text("\(store.selectedModelId) · \(prov.name)")
+                if let model = store.selectedModel {
+                    let suffix = model.providerName.map { " · \($0)" } ?? ""
+                    Text("\(model.resolvedDisplayName)\(suffix)")
                         .font(.system(size: 13))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                 } else {
                     Button {
-                        store.activeSheet = .customEndpoint
+                        store.activeSheet = .modelPicker
                     } label: {
-                        Text("Connect an OpenAI-compatible endpoint")
+                        Text("Select a model to start chatting")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(OrbitColors.accent)
                     }
@@ -344,18 +458,12 @@ struct RootView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                if !pendingAttachments.isEmpty {
+                if !pendingAttachments.isEmpty || isUploadingImage {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(pendingAttachments) { att in
                                 ZStack(alignment: .topTrailing) {
-                                    if let ui = UIImage(contentsOfFile: store.imageURL(for: att).path) {
-                                        Image(uiImage: ui)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(width: 56, height: 56)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    }
+                                    AuthenticatedImageView(attachment: att, width: 56, height: 56, cornerRadius: 10)
                                     Button {
                                         pendingAttachments.removeAll { $0.id == att.id }
                                     } label: {
@@ -363,8 +471,15 @@ struct RootView: View {
                                             .font(.system(size: 16))
                                             .foregroundStyle(.white, .black.opacity(0.7))
                                     }
+                                    .buttonStyle(.plain)
                                     .offset(x: 4, y: -4)
                                 }
+                            }
+                            if isUploadingImage {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(OrbitColors.surfaceElevated(scheme))
+                                    .frame(width: 56, height: 56)
+                                    .overlay(ProgressView().controlSize(.small))
                             }
                         }
                         .padding(.top, 2)
@@ -380,13 +495,16 @@ struct RootView: View {
 
                 HStack {
                     HStack(spacing: 8) {
-                        PhotosPicker(selection: $pendingPhotos, maxSelectionCount: 4, matching: .images) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(OrbitColors.primaryText(scheme))
-                                .frame(width: 32, height: 32)
-                                .background(Circle().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
-                                .overlay(Circle().strokeBorder(OrbitColors.border(scheme), lineWidth: 0.6))
+                        if store.selectedModelAllowsImages {
+                            PhotosPicker(selection: $pendingPhotos, maxSelectionCount: 4, matching: .images) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(OrbitColors.primaryText(scheme))
+                                    .frame(width: 32, height: 32)
+                                    .background(Circle().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
+                                    .overlay(Circle().strokeBorder(OrbitColors.border(scheme), lineWidth: 0.6))
+                            }
+                            .disabled(isUploadingImage)
                         }
 
                         Button {
@@ -394,7 +512,7 @@ struct RootView: View {
                             store.activeSheet = .modelPicker
                         } label: {
                             HStack(spacing: 6) {
-                                Text(store.selectedModelId)
+                                Text(store.selectedModelDisplayName)
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(OrbitColors.secondaryText(scheme))
                                     .lineLimit(1)
@@ -430,7 +548,7 @@ struct RootView: View {
 
                         Button {
                             if store.isStreaming {
-                                store.stopStreaming()
+                                store.stopGeneration()
                             } else {
                                 send()
                             }
@@ -451,6 +569,7 @@ struct RootView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .disabled(isUploadingImage || store.isSending)
                     }
                 }
             }
@@ -468,7 +587,7 @@ struct RootView: View {
         case user(ChatMessage)
         case assistant(AssistantTurn)
 
-        var id: UUID {
+        var id: String {
             switch self {
             case .user(let m): return m.id
             case .assistant(let t): return t.id
@@ -479,10 +598,10 @@ struct RootView: View {
     private func displayItems(from messages: [ChatMessage], isStreaming: Bool) -> [DisplayItem] {
         var out: [DisplayItem] = []
         var reasoningParts: [String] = []
-        var toolCalls: [ToolCallRecord] = []
+        var toolCalls: [HubToolCall] = []
         var contentParts: [String] = []
         var lastStats: GenerationStats?
-        var turnId: UUID?
+        var turnId: String?
 
         func flushAssistant(isLast: Bool) {
             guard let id = turnId else { return }
@@ -564,14 +683,6 @@ struct RootView: View {
             ModelPickerSheet()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-        case .providers:
-            ProvidersSheet()
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        case .customEndpoint:
-            CustomEndpointSheet()
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
         case .chatSettings:
             ChatSettingsSheet()
                 .presentationDetents([.medium, .large])
@@ -583,6 +694,10 @@ struct RootView: View {
         case .settings:
             SettingsView()
                 .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        case .editMessage(let message):
+            EditMessageSheet(message: message)
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
     }
