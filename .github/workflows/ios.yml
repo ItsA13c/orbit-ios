@@ -122,6 +122,9 @@ jobs:
           capture "05-mcp-servers" "-orbit-screen-mcp-servers"
           capture "06-settings" "-orbit-screen-settings"
           capture "07-drawer" "-orbit-screen-drawer"
+          capture "08-code-runners" "-orbit-screen-code-runners"
+          capture "09-code-session" "-orbit-screen-code-session"
+          capture "10-code-diff" "-orbit-screen-code-diff"
 
           xcrun simctl shutdown "$SIM_UDID" || true
           ls -lh screenshots/

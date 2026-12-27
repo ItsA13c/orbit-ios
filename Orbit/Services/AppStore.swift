@@ -20,6 +20,11 @@ enum ActiveSheet: Identifiable, Equatable {
     }
 }
 
+enum RootMode: Equatable {
+    case chat
+    case code
+}
+
 struct PendingPairLink: Equatable {
     var baseURL: String
     var code: String
@@ -49,6 +54,7 @@ final class AppStore: ObservableObject {
     @Published var prefs: LocalPreferences = LocalPreferences()
 
     // UI state
+    @Published var rootMode: RootMode = .chat
     @Published var isStreaming = false
     @Published var isLoadingConversation = false
     @Published var isSending = false
@@ -57,6 +63,9 @@ final class AppStore: ObservableObject {
     @Published var showDrawer = false
     @Published var showSearch = false
     @Published var activeSheet: ActiveSheet?
+
+    // Orbit Code (remote runner relay)
+    let code = CodeStore()
 
     // Legacy v0.1.8 migration
     @Published var legacyStateURL: URL?
@@ -89,6 +98,13 @@ final class AppStore: ObservableObject {
         self.isDemoMode = args.contains("-orbit-demo-mode")
 
         hub.onUnauthorized = { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.isDemoMode, self.isAuthenticated else { return }
+                self.performLocalSignOut(message: "Your Hub session expired. Please pair or sign in again.")
+            }
+        }
+
+        code.onUnauthorized = { [weak self] in
             Task { @MainActor in
                 guard let self, !self.isDemoMode, self.isAuthenticated else { return }
                 self.performLocalSignOut(message: "Your Hub session expired. Please pair or sign in again.")
@@ -218,6 +234,7 @@ final class AppStore: ObservableObject {
                 }
                 isAuthenticated = true
                 isCheckingAuth = false
+                code.configure(baseURL: hubURL, token: hubToken, isDemoMode: false)
                 await refreshAllHubData()
             } catch HubError.unauthorized {
                 performLocalSignOut(message: "Session expired. Please sign in again.")
@@ -292,6 +309,7 @@ final class AppStore: ObservableObject {
         errorBanner = nil
         pendingPairLink = nil
         isAuthenticated = true
+        code.configure(baseURL: baseURL, token: token, isDemoMode: false)
         detectLegacyStateFile()
         await refreshAllHubData()
     }
@@ -332,11 +350,13 @@ final class AppStore: ObservableObject {
         mcpServers = []
         globalSystemPrompt = ""
         isAuthenticated = false
+        rootMode = .chat
         isStreaming = false
         showDrawer = false
         showSearch = false
         activeSheet = nil
         errorBanner = message
+        code.reset()
     }
 
     // MARK: - Hub Data Sync
@@ -347,7 +367,8 @@ final class AppStore: ObservableObject {
         async let m: Void = refreshModels()
         async let s: Void = refreshSettings()
         async let p: Void = refreshMCPServers()
-        _ = await (c, m, s, p)
+        async let r: Void = code.refreshRunners(silent: true)
+        _ = await (c, m, s, p, r)
     }
 
     func refreshConversations() async {
@@ -408,6 +429,7 @@ final class AppStore: ObservableObject {
 
     func startNewChat() {
         disconnectStreamLocally()
+        rootMode = .chat
         currentConversation = nil
         errorBanner = nil
         isStreaming = false
@@ -415,6 +437,7 @@ final class AppStore: ObservableObject {
 
     func selectConversation(_ id: String) {
         disconnectStreamLocally()
+        rootMode = .chat
         errorBanner = nil
         if isDemoMode {
             if let existing = demoConversations.first(where: { $0.id == id }) {
@@ -1023,6 +1046,7 @@ final class AppStore: ObservableObject {
 
     func handleScenePhase(_ phase: ScenePhase) {
         guard isAuthenticated, !isDemoMode else { return }
+        code.handleScenePhase(phase)
         switch phase {
         case .background:
             // Only disconnect local SSE reader. Server continues generating!
@@ -1390,6 +1414,8 @@ A final short closing paragraph showcasing Orbit Hub's clean OLED typography.
         demoConversations = [convMarkdown, convMCP, convStreaming]
         conversations = demoConversations.map { $0.asSummary }
 
+        code.loadDemoFixtures(args: args)
+
         if args.contains("-orbit-screen-markdown") {
             currentConversation = convMarkdown
         } else if args.contains("-orbit-screen-mcp-chat") {
@@ -1402,6 +1428,8 @@ A final short closing paragraph showcasing Orbit Hub's clean OLED typography.
             activeSheet = .settings
         } else if args.contains("-orbit-screen-drawer") {
             showDrawer = true
+        } else if args.contains("-orbit-screen-code-runners") || args.contains("-orbit-screen-code-session") || args.contains("-orbit-screen-code-diff") {
+            rootMode = .code
         }
     }
 }

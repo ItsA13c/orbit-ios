@@ -3,6 +3,7 @@ import SwiftUI
 struct SidebarDrawer: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
+    @ObservedObject var code: CodeStore
     @State private var renamingId: String?
     @State private var renameText = ""
 
@@ -35,6 +36,18 @@ struct SidebarDrawer: View {
 
                 drawerRow(icon: "plus", title: "New chat") {
                     store.startNewChat()
+                    store.showDrawer = false
+                }
+
+                drawerRow(
+                    icon: "chevron.left.forwardslash.chevron.right",
+                    title: "Code",
+                    trailing: codeBadgeText,
+                    trailingColor: code.onlineRunnerCount > 0 ? OrbitCodePalette.greenText : OrbitColors.tertiaryText(scheme),
+                    trailingPillBackground: code.onlineRunnerCount > 0 ? OrbitCodePalette.greenSoft : OrbitCodePalette.surf1(scheme),
+                    isSelected: store.rootMode == .code
+                ) {
+                    store.rootMode = .code
                     store.showDrawer = false
                 }
 
@@ -129,6 +142,11 @@ struct SidebarDrawer: View {
             }
             .shadow(color: .black.opacity(0.5), radius: 28, x: 8, y: 0)
         }
+        .onAppear {
+            if !store.isDemoMode {
+                Task { await code.refreshRunners(silent: true) }
+            }
+        }
         .alert("Rename chat", isPresented: Binding(get: { renamingId != nil }, set: { if !$0 { renamingId = nil } })) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) { renamingId = nil }
@@ -139,7 +157,25 @@ struct SidebarDrawer: View {
         }
     }
 
-    private func drawerRow(icon: String, title: String, trailing: String? = nil, trailingColor: Color? = nil, action: @escaping () -> Void) -> some View {
+    private var codeBadgeText: String? {
+        if code.onlineRunnerCount > 0 {
+            return "\(code.onlineRunnerCount) online"
+        }
+        if !code.runners.isEmpty {
+            return "offline"
+        }
+        return nil
+    }
+
+    private func drawerRow(
+        icon: String,
+        title: String,
+        trailing: String? = nil,
+        trailingColor: Color? = nil,
+        trailingPillBackground: Color? = nil,
+        isSelected: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 11) {
                 Image(systemName: icon)
@@ -147,17 +183,30 @@ struct SidebarDrawer: View {
                     .foregroundStyle(OrbitColors.primaryText(scheme))
                     .frame(width: 22)
                 Text(title)
-                    .font(.system(size: 14.5, weight: .medium))
+                    .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(OrbitColors.primaryText(scheme))
                 Spacer()
                 if let trailing {
-                    Text(trailing)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(trailingColor ?? OrbitColors.tertiaryText(scheme))
+                    if let bg = trailingPillBackground {
+                        Text(trailing)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(trailingColor ?? OrbitColors.tertiaryText(scheme))
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(bg))
+                    } else {
+                        Text(trailing)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(trailingColor ?? OrbitColors.tertiaryText(scheme))
+                    }
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(isSelected ? (scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)) : Color.clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

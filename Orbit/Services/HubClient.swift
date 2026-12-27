@@ -500,4 +500,82 @@ final class HubClient: @unchecked Sendable {
         req.httpBody = payloadData
         return try await performDecode(ImportIOSResponse.self, req)
     }
+
+    // MARK: - Orbit Code (Remote Runner Relay)
+
+    func fetchCodeRunners() async throws -> [CodeRunner] {
+        let req = try makeRequest(path: "/api/code/runners")
+        let res = try await performDecode(CodeRunnersResponse.self, req)
+        return res.runners
+    }
+
+    func fetchCodeSessions(runnerId: String) async throws -> [CodeSessionSummary] {
+        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions")
+        let res = try await performDecode(CodeSessionsResponse.self, req)
+        return res.sessions
+    }
+
+    func createCodeSession(
+        runnerId: String,
+        cwd: String,
+        model: String? = nil,
+        approvalMode: ApprovalMode? = nil,
+        prompt: String? = nil
+    ) async throws -> CodeSessionCreateResponse {
+        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        var body: [String: Any] = ["cwd": cwd]
+        if let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
+            body["model"] = model
+        }
+        if let approvalMode {
+            body["approvalMode"] = approvalMode.rawValue
+        }
+        if let prompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
+            body["prompt"] = prompt
+        }
+        let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions", method: "POST", jsonBody: body)
+        return try await performDecode(CodeSessionCreateResponse.self, req)
+    }
+
+    func fetchCodeSessionDetail(runnerId: String, sessionId: String) async throws -> CodeSessionDetailResponse {
+        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions/\(sid)")
+        let data = try await performData(req, authenticated: true)
+        return try CodeHistoryNormalizer.parseSessionDetailResponse(data: data, runnerId: runnerId, sessionId: sessionId)
+    }
+
+    func sendCodeCommand(runnerId: String, sessionId: String, command: [String: Any]) async throws {
+        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions/\(sid)/command", method: "POST", jsonBody: command)
+        _ = try await performData(req, authenticated: true)
+    }
+
+    func setCodeApprovalMode(runnerId: String, sessionId: String, mode: ApprovalMode) async throws {
+        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions/\(sid)/mode", method: "POST", jsonBody: ["mode": mode.rawValue])
+        _ = try await performData(req, authenticated: true)
+    }
+
+    func resolveCodeUiRequest(
+        runnerId: String,
+        sessionId: String,
+        requestId: String,
+        confirmed: Bool? = nil,
+        value: String? = nil,
+        cancelled: Bool? = nil
+    ) async throws {
+        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let qid = requestId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? requestId
+        var body: [String: Any] = [:]
+        if let confirmed { body["confirmed"] = confirmed }
+        if let value { body["value"] = value }
+        if let cancelled { body["cancelled"] = cancelled }
+        let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions/\(sid)/ui/\(qid)", method: "POST", jsonBody: body)
+        _ = try await performData(req, authenticated: true)
+    }
 }

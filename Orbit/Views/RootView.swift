@@ -40,72 +40,76 @@ struct RootView: View {
         ZStack(alignment: .leading) {
             OrbitColors.bg(scheme).ignoresSafeArea()
 
-            // Main chat area
-            ZStack {
-                chatContent
+            // Main workspace (Chat or Orbit Code)
+            if store.rootMode == .code {
+                CodeRunnersView(code: store.code)
+            } else {
+                ZStack {
+                    chatContent
 
-                // Full-bleed top & bottom frosted blur + OLED fade scrims
-                VStack(spacing: 0) {
-                    ZStack {
-                        Rectangle()
-                            .fill(.ultraThinMaterial)
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .white, location: 0.0),
-                                        .init(color: .white, location: 0.56),
-                                        .init(color: .clear, location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
+                    // Full-bleed top & bottom frosted blur + OLED fade scrims
+                    VStack(spacing: 0) {
+                        ZStack {
+                            Rectangle()
+                                .fill(.ultraThinMaterial)
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .white, location: 0.0),
+                                            .init(color: .white, location: 0.56),
+                                            .init(color: .clear, location: 1.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
                                 )
+                            LinearGradient(
+                                stops: [
+                                    .init(color: OrbitColors.bg(scheme).opacity(0.96), location: 0.0),
+                                    .init(color: OrbitColors.bg(scheme).opacity(0.82), location: 0.52),
+                                    .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
-                        LinearGradient(
-                            stops: [
-                                .init(color: OrbitColors.bg(scheme).opacity(0.96), location: 0.0),
-                                .init(color: OrbitColors.bg(scheme).opacity(0.82), location: 0.52),
-                                .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                    .frame(height: 150)
+                        }
+                        .frame(height: 150)
 
-                    Spacer()
+                        Spacer()
 
-                    ZStack {
-                        Rectangle()
-                            .fill(.ultraThinMaterial)
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0.0),
-                                        .init(color: .white, location: 0.36),
-                                        .init(color: .white, location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
+                        ZStack {
+                            Rectangle()
+                                .fill(.ultraThinMaterial)
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear, location: 0.0),
+                                            .init(color: .white, location: 0.36),
+                                            .init(color: .white, location: 1.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
                                 )
+                            LinearGradient(
+                                stops: [
+                                    .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 0.0),
+                                    .init(color: OrbitColors.bg(scheme).opacity(0.84), location: 0.44),
+                                    .init(color: OrbitColors.bg(scheme), location: 0.72),
+                                    .init(color: OrbitColors.bg(scheme), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
-                        LinearGradient(
-                            stops: [
-                                .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 0.0),
-                                .init(color: OrbitColors.bg(scheme).opacity(0.84), location: 0.44),
-                                .init(color: OrbitColors.bg(scheme), location: 0.72),
-                                .init(color: OrbitColors.bg(scheme), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                        }
+                        .frame(height: 200)
                     }
-                    .frame(height: 200)
+                    .ignoresSafeArea(edges: .vertical)
+                    .allowsHitTesting(false)
+
+                    floatingTopBar
+                    bottomDock
                 }
-                .ignoresSafeArea(edges: .vertical)
-                .allowsHitTesting(false)
-
-                floatingTopBar
-                bottomDock
             }
 
             // Drawer backdrop
@@ -123,7 +127,7 @@ struct RootView: View {
 
             // Slide-over sidebar drawer
             if store.showDrawer {
-                SidebarDrawer()
+                SidebarDrawer(code: store.code)
                     .transition(.move(edge: .leading))
                     .zIndex(30)
             }
