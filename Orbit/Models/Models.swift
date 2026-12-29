@@ -61,7 +61,46 @@ struct ImageAttachment: Identifiable, Codable, Equatable, Hashable {
     }
 }
 
-struct HubToolCall: Identifiable, Codable, Equatable {
+private func parseModelISODateMs(_ raw: String) -> Double? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if let d = Double(trimmed) { return d }
+    let withFrac = ISO8601DateFormatter()
+    withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = withFrac.date(from: trimmed) {
+        return date.timeIntervalSince1970 * 1000
+    }
+    let standard = ISO8601DateFormatter()
+    standard.formatOptions = [.withInternetDateTime]
+    if let date = standard.date(from: trimmed) {
+        return date.timeIntervalSince1970 * 1000
+    }
+    return nil
+}
+
+private extension KeyedDecodingContainer {
+    func decodeLossyDoubleOrNil(forKey key: Key) -> Double? {
+        if let d = try? decodeIfPresent(Double.self, forKey: key) { return d }
+        if let i = try? decodeIfPresent(Int.self, forKey: key) { return Double(i) }
+        if let s = try? decodeIfPresent(String.self, forKey: key) { return parseModelISODateMs(s) }
+        return nil
+    }
+
+    func decodeLossyIntOrNil(forKey key: Key) -> Int? {
+        if let i = try? decodeIfPresent(Int.self, forKey: key) { return i }
+        if let d = try? decodeIfPresent(Double.self, forKey: key) { return Int(d) }
+        if let s = try? decodeIfPresent(String.self, forKey: key) { return Int(s) }
+        return nil
+    }
+
+    func decodeLossyBoolOrNil(forKey key: Key) -> Bool? {
+        if let b = try? decodeIfPresent(Bool.self, forKey: key) { return b }
+        if let i = try? decodeIfPresent(Int.self, forKey: key) { return i != 0 }
+        return nil
+    }
+}
+
+struct HubToolCall: Identifiable, Codable, Equatable, Sendable {
     var id: String
     var name: String
     var serverName: String
@@ -119,7 +158,7 @@ struct HubToolCall: Identifiable, Codable, Equatable {
     }
 }
 
-struct MessageBlock: Codable, Equatable {
+struct MessageBlock: Codable, Equatable, Sendable {
     var type: String
     var text: String? = nil
     var id: String? = nil
@@ -254,11 +293,35 @@ struct MessageBlock: Codable, Equatable {
     }
 }
 
-struct GenerationStats: Codable, Equatable {
+struct GenerationStats: Codable, Equatable, Sendable {
     var tokPerSec: Double? = nil
     var ttftSec: Double? = nil
     var tokens: Int? = nil
     var durationSec: Double? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case tokPerSec, ttftSec, tokens, durationSec
+    }
+
+    init(
+        tokPerSec: Double? = nil,
+        ttftSec: Double? = nil,
+        tokens: Int? = nil,
+        durationSec: Double? = nil
+    ) {
+        self.tokPerSec = tokPerSec
+        self.ttftSec = ttftSec
+        self.tokens = tokens
+        self.durationSec = durationSec
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tokPerSec = c.decodeLossyDoubleOrNil(forKey: .tokPerSec)
+        ttftSec = c.decodeLossyDoubleOrNil(forKey: .ttftSec)
+        tokens = c.decodeLossyIntOrNil(forKey: .tokens)
+        durationSec = c.decodeLossyDoubleOrNil(forKey: .durationSec)
+    }
 
     var formatted: String {
         var parts: [String] = []
@@ -288,6 +351,10 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var seq: Int? = nil
     var createdAt: Double? = nil
 
+    enum CodingKeys: String, CodingKey {
+        case id, role, content, reasoning, toolCalls, blocks, attachments, stats, status, seq, createdAt
+    }
+
     init(
         id: String = UUID().uuidString,
         role: MessageRole,
@@ -313,6 +380,22 @@ struct ChatMessage: Identifiable, Codable, Equatable {
         self.seq = seq
         self.createdAt = createdAt
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        let rawRole = (try? c.decodeIfPresent(String.self, forKey: .role)) ?? ""
+        role = MessageRole(rawValue: rawRole) ?? .assistant
+        content = (try? c.decodeIfPresent(String.self, forKey: .content)) ?? ""
+        reasoning = try? c.decodeIfPresent(String.self, forKey: .reasoning)
+        toolCalls = try? c.decodeIfPresent([HubToolCall].self, forKey: .toolCalls)
+        blocks = try? c.decodeIfPresent([MessageBlock].self, forKey: .blocks)
+        attachments = try? c.decodeIfPresent([ImageAttachment].self, forKey: .attachments)
+        stats = try? c.decodeIfPresent(GenerationStats.self, forKey: .stats)
+        status = try? c.decodeIfPresent(String.self, forKey: .status)
+        seq = c.decodeLossyIntOrNil(forKey: .seq)
+        createdAt = c.decodeLossyDoubleOrNil(forKey: .createdAt)
+    }
 }
 
 struct ConversationSummary: Identifiable, Codable, Equatable {
@@ -327,6 +410,51 @@ struct ConversationSummary: Identifiable, Codable, Equatable {
     var streaming: Bool? = nil
     var createdAt: Double? = nil
     var updatedAt: Double? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, providerId, modelId, systemPrompt, reasoningEffort, temperature, mcpEnabled, streaming, createdAt, updatedAt
+    }
+
+    init(
+        id: String,
+        title: String,
+        providerId: String? = nil,
+        modelId: String? = nil,
+        systemPrompt: String? = nil,
+        reasoningEffort: String? = nil,
+        temperature: Double? = nil,
+        mcpEnabled: Bool? = nil,
+        streaming: Bool? = nil,
+        createdAt: Double? = nil,
+        updatedAt: Double? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.providerId = providerId
+        self.modelId = modelId
+        self.systemPrompt = systemPrompt
+        self.reasoningEffort = reasoningEffort
+        self.temperature = temperature
+        self.mcpEnabled = mcpEnabled
+        self.streaming = streaming
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        providerId = try? c.decodeIfPresent(String.self, forKey: .providerId)
+        modelId = try? c.decodeIfPresent(String.self, forKey: .modelId)
+        systemPrompt = try? c.decodeIfPresent(String.self, forKey: .systemPrompt)
+        reasoningEffort = try? c.decodeIfPresent(String.self, forKey: .reasoningEffort)
+        temperature = c.decodeLossyDoubleOrNil(forKey: .temperature)
+        mcpEnabled = c.decodeLossyBoolOrNil(forKey: .mcpEnabled)
+        streaming = c.decodeLossyBoolOrNil(forKey: .streaming)
+        createdAt = c.decodeLossyDoubleOrNil(forKey: .createdAt)
+        updatedAt = c.decodeLossyDoubleOrNil(forKey: .updatedAt)
+    }
 }
 
 struct ConversationDetail: Identifiable, Equatable {
@@ -494,7 +622,7 @@ struct HubSettingsResponse: Codable {
     var defaultReasoningEffort: String? = nil
 }
 
-struct StreamEventPayload: Codable {
+struct StreamEventPayload: Codable, Sendable {
     var type: String
     var conversationId: String? = nil
     var messageId: String? = nil
@@ -508,6 +636,57 @@ struct StreamEventPayload: Codable {
     var stats: GenerationStats? = nil
     var error: String? = nil
     var status: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case type, conversationId, messageId, delta, content, reasoning, toolCall, toolCalls, blocks, title, stats, error, status
+    }
+
+    init(
+        type: String,
+        conversationId: String? = nil,
+        messageId: String? = nil,
+        delta: String? = nil,
+        content: String? = nil,
+        reasoning: String? = nil,
+        toolCall: HubToolCall? = nil,
+        toolCalls: [HubToolCall]? = nil,
+        blocks: [MessageBlock]? = nil,
+        title: String? = nil,
+        stats: GenerationStats? = nil,
+        error: String? = nil,
+        status: String? = nil
+    ) {
+        self.type = type
+        self.conversationId = conversationId
+        self.messageId = messageId
+        self.delta = delta
+        self.content = content
+        self.reasoning = reasoning
+        self.toolCall = toolCall
+        self.toolCalls = toolCalls
+        self.blocks = blocks
+        self.title = title
+        self.stats = stats
+        self.error = error
+        self.status = status
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? ""
+        conversationId = try? c.decodeIfPresent(String.self, forKey: .conversationId)
+        messageId = try? c.decodeIfPresent(String.self, forKey: .messageId)
+        delta = try? c.decodeIfPresent(String.self, forKey: .delta)
+        content = try? c.decodeIfPresent(String.self, forKey: .content)
+        reasoning = try? c.decodeIfPresent(String.self, forKey: .reasoning)
+        toolCall = try? c.decodeIfPresent(HubToolCall.self, forKey: .toolCall)
+        toolCalls = try? c.decodeIfPresent([HubToolCall].self, forKey: .toolCalls)
+        blocks = try? c.decodeIfPresent([MessageBlock].self, forKey: .blocks)
+        title = try? c.decodeIfPresent(String.self, forKey: .title)
+        stats = try? c.decodeIfPresent(GenerationStats.self, forKey: .stats)
+        error = try? c.decodeIfPresent(String.self, forKey: .error)
+        status = try? c.decodeIfPresent(String.self, forKey: .status)
+    }
 }
 
 struct LocalPreferences: Codable, Equatable {

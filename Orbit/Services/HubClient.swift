@@ -107,6 +107,16 @@ final class HubClient: @unchecked Sendable {
         self.session = URLSession(configuration: config)
     }
 
+    private static let pathSegmentAllowed: CharacterSet = {
+        var set = CharacterSet.urlPathAllowed
+        set.remove(charactersIn: "/?#%")
+        return set
+    }()
+
+    private static func encodePathSegment(_ raw: String) -> String {
+        raw.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) ?? raw
+    }
+
     static func normalizeBaseURL(_ raw: String) -> String {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -245,7 +255,7 @@ final class HubClient: @unchecked Sendable {
     }
 
     func revokeDevice(id: String) async throws {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/devices/\(encoded)", method: "DELETE", authenticated: true)
         _ = try await performData(req, authenticated: false)
     }
@@ -271,6 +281,7 @@ final class HubClient: @unchecked Sendable {
         modelId: String? = nil,
         systemPrompt: String? = nil,
         reasoningEffort: String? = nil,
+        sendReasoningEffort: Bool = true,
         mcpEnabled: Bool? = nil
     ) async throws -> CreateConversationResponse {
         var body: [String: Any] = [:]
@@ -278,14 +289,18 @@ final class HubClient: @unchecked Sendable {
         if let providerId { body["providerId"] = providerId }
         if let modelId { body["modelId"] = modelId }
         if let systemPrompt { body["systemPrompt"] = systemPrompt }
-        if let reasoningEffort { body["reasoningEffort"] = reasoningEffort }
+        if sendReasoningEffort {
+            body["reasoningEffort"] = reasoningEffort ?? NSNull()
+        } else if let reasoningEffort {
+            body["reasoningEffort"] = reasoningEffort
+        }
         if let mcpEnabled { body["mcpEnabled"] = mcpEnabled }
         let req = try makeRequest(path: "/api/conversations", method: "POST", jsonBody: body)
         return try await performDecode(CreateConversationResponse.self, req)
     }
 
     func fetchConversation(id: String) async throws -> ConversationDetail {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/conversations/\(encoded)")
         let raw = try await performDecode(RawConversationDetailResponse.self, req)
         return ConversationDetail(
@@ -326,13 +341,13 @@ final class HubClient: @unchecked Sendable {
             body["temperature"] = temperature ?? NSNull()
         }
         if let mcpEnabled { body["mcpEnabled"] = mcpEnabled }
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/conversations/\(encoded)", method: "PATCH", jsonBody: body)
         _ = try await performData(req, authenticated: true)
     }
 
     func deleteConversation(id: String) async throws {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/conversations/\(encoded)", method: "DELETE")
         _ = try await performData(req, authenticated: true)
     }
@@ -356,7 +371,7 @@ final class HubClient: @unchecked Sendable {
                 return obj
             }
         }
-        let encoded = conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversationId
+        let encoded = Self.encodePathSegment(conversationId)
         let req = try makeRequest(path: "/api/conversations/\(encoded)/messages", method: "POST", jsonBody: body)
         return try await performDecode(SendMessageResponse.self, req)
     }
@@ -379,8 +394,8 @@ final class HubClient: @unchecked Sendable {
                 return obj
             }
         }
-        let cid = conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversationId
-        let mid = messageId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? messageId
+        let cid = Self.encodePathSegment(conversationId)
+        let mid = Self.encodePathSegment(messageId)
         let req = try makeRequest(path: "/api/conversations/\(cid)/messages/\(mid)/edit", method: "POST", jsonBody: body)
         return try await performDecode(SendMessageResponse.self, req)
     }
@@ -389,13 +404,13 @@ final class HubClient: @unchecked Sendable {
         var body: [String: Any] = [:]
         if let providerId { body["providerId"] = providerId }
         if let modelId { body["modelId"] = modelId }
-        let cid = conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversationId
+        let cid = Self.encodePathSegment(conversationId)
         let req = try makeRequest(path: "/api/conversations/\(cid)/regenerate", method: "POST", jsonBody: body)
         return try await performDecode(SendMessageResponse.self, req)
     }
 
     func stopGeneration(conversationId: String) async throws {
-        let cid = conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversationId
+        let cid = Self.encodePathSegment(conversationId)
         let req = try makeRequest(path: "/api/conversations/\(cid)/stop", method: "POST", jsonBody: [:])
         _ = try await performData(req, authenticated: true)
     }
@@ -424,7 +439,7 @@ final class HubClient: @unchecked Sendable {
     }
 
     func uploadURL(for id: String) -> URL? {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let safe = Self.encodePathSegment(id)
         return try? makeURL(path: "/api/uploads/\(safe)")
     }
 
@@ -481,19 +496,19 @@ final class HubClient: @unchecked Sendable {
         var body: [String: Any] = [:]
         if let enabled { body["enabled"] = enabled }
         if let name { body["name"] = name }
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/mcp/\(encoded)", method: "PATCH", jsonBody: body)
         _ = try await performData(req, authenticated: true)
     }
 
     func refreshMCPServer(id: String) async throws {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/mcp/\(encoded)/refresh", method: "POST", jsonBody: [:])
         _ = try await performData(req, authenticated: true)
     }
 
     func deleteMCPServer(id: String) async throws {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/mcp/\(encoded)", method: "DELETE")
         _ = try await performData(req, authenticated: true)
     }
@@ -516,7 +531,7 @@ final class HubClient: @unchecked Sendable {
     }
 
     func fetchCodeSessions(runnerId: String) async throws -> [CodeSessionSummary] {
-        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        let rid = Self.encodePathSegment(runnerId)
         let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions")
         let res = try await performDecode(CodeSessionsResponse.self, req)
         return res.sessions
@@ -529,7 +544,7 @@ final class HubClient: @unchecked Sendable {
         approvalMode: ApprovalMode? = nil,
         prompt: String? = nil
     ) async throws -> CodeSessionCreateResponse {
-        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
+        let rid = Self.encodePathSegment(runnerId)
         var body: [String: Any] = ["cwd": cwd]
         if let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
             body["model"] = model
@@ -545,23 +560,23 @@ final class HubClient: @unchecked Sendable {
     }
 
     func fetchCodeSessionDetail(runnerId: String, sessionId: String) async throws -> CodeSessionDetailResponse {
-        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
-        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let rid = Self.encodePathSegment(runnerId)
+        let sid = Self.encodePathSegment(sessionId)
         let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions/\(sid)")
         let data = try await performData(req, authenticated: true)
         return try CodeHistoryNormalizer.parseSessionDetailResponse(data: data, runnerId: runnerId, sessionId: sessionId)
     }
 
     func sendCodeCommand(runnerId: String, sessionId: String, command: [String: Any]) async throws {
-        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
-        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let rid = Self.encodePathSegment(runnerId)
+        let sid = Self.encodePathSegment(sessionId)
         let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions/\(sid)/command", method: "POST", jsonBody: command)
         _ = try await performData(req, authenticated: true)
     }
 
     func setCodeApprovalMode(runnerId: String, sessionId: String, mode: ApprovalMode) async throws {
-        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
-        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let rid = Self.encodePathSegment(runnerId)
+        let sid = Self.encodePathSegment(sessionId)
         let req = try makeRequest(path: "/api/code/runners/\(rid)/sessions/\(sid)/mode", method: "POST", jsonBody: ["mode": mode.rawValue])
         _ = try await performData(req, authenticated: true)
     }
@@ -574,9 +589,9 @@ final class HubClient: @unchecked Sendable {
         value: String? = nil,
         cancelled: Bool? = nil
     ) async throws {
-        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
-        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
-        let qid = requestId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? requestId
+        let rid = Self.encodePathSegment(runnerId)
+        let sid = Self.encodePathSegment(sessionId)
+        let qid = Self.encodePathSegment(requestId)
         var body: [String: Any] = [:]
         if let confirmed { body["confirmed"] = confirmed }
         if let value { body["value"] = value }

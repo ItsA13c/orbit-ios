@@ -6,10 +6,29 @@ struct CodeSessionView: View {
 
     @State private var composerText = ""
     @State private var uiInputText = ""
-    @State private var isSubmittingUi = false
+    @State private var expandApprovalMessage = false
     @State private var didScrollInitial = false
-    private let showModeBar = true
+    @State private var autoFollow = true
+    @State private var showScrollToBottom = false
     @FocusState private var composerFocused: Bool
+
+    private var lastTranscriptSignature: String {
+        guard let last = code.transcript.last else { return "" }
+        switch last {
+        case .user(let id, let text, _):
+            return "u:\(id):\(text.count)"
+        case .assistant(let id, let text, let reasoning, let streaming, _):
+            return "a:\(id):\(text.count):\(reasoning?.count ?? 0):\(streaming)"
+        case .tool(let s):
+            return "t:\(s.id):\(s.output?.count ?? 0):\(s.running)"
+        case .diff(let d):
+            return "d:\(d.id)"
+        case .uiResolved(let id, _, _, _, _):
+            return "ur:\(id)"
+        case .note(let id, let text, _, _):
+            return "n:\(id):\(text.count)"
+        }
+    }
 
     private var sessionTitle: String {
         code.selectedSession?.displayTitle ?? "Coding Session"
@@ -32,94 +51,148 @@ struct CodeSessionView: View {
             OrbitCodePalette.bg(scheme).ignoresSafeArea()
 
             // Transcript
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        Color.clear.frame(height: showModeBar ? 102 : 60)
+            GeometryReader { outerGeo in
+                ScrollViewReader { proxy in
+                    ZStack(alignment: .bottom) {
+                        ScrollView(showsIndicators: false) {
+                            LazyVStack(alignment: .leading, spacing: 10) {
+                                Color.clear.frame(height: 102)
 
-                        if let err = code.errorMessage {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(OrbitCodePalette.redText)
-                                Text(err)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(OrbitCodePalette.redText)
-                                    .lineLimit(2)
-                                Spacer()
-                                Button { code.errorMessage = nil } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(OrbitCodePalette.redText.opacity(0.8))
+                                if code.isLoadingSession {
+                                    HStack(spacing: 8) {
+                                        ProgressView().controlSize(.small).tint(OrbitCodePalette.text2(scheme))
+                                        Text("Loading session history…")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(OrbitCodePalette.text3(scheme))
+                                    }
+                                    .padding(.vertical, 20)
+                                    .frame(maxWidth: .infinity)
+                                } else if code.transcript.isEmpty {
+                                    VStack(spacing: 6) {
+                                        Text("Connected to local session")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(OrbitCodePalette.text2(scheme))
+                                        Text("Send an instruction below to start.")
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(OrbitCodePalette.text3(scheme))
+                                    }
+                                    .padding(.vertical, 36)
+                                    .frame(maxWidth: .infinity)
+                                } else {
+                                    ForEach(code.transcript) { item in
+                                        transcriptRow(item)
+                                            .id(item.id)
+                                    }
+                                }
+
+                                Color.clear
+                                    .frame(height: code.activePendingUiRequest != nil ? 236 : 112)
+                                    .id("code-bottom")
+                                    .background(
+                                        GeometryReader { geo in
+                                            Color.clear.preference(
+                                                key: CodeBottomOffsetKey.self,
+                                                value: geo.frame(in: .named("code-scroll")).maxY
+                                            )
+                                        }
+                                    )
+                            }
+                            .padding(.horizontal, 14)
+                            .transaction { txn in
+                                if code.isStreaming { txn.animation = nil }
+                            }
+                        }
+                        .coordinateSpace(name: "code-scroll")
+                        .scrollDismissesKeyboard(.interactively)
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { _ in
+                                    if autoFollow { autoFollow = false }
+                                }
+                        )
+                        .onPreferenceChange(CodeBottomOffsetKey.self) { maxY in
+                            let dist = maxY - outerGeo.size.height
+                            let near = dist < 120
+                            showScrollToBottom = !near
+                            if near && !autoFollow {
+                                autoFollow = true
+                            }
+                        }
+                        .onAppear {
+                            if !code.transcript.isEmpty && !didScrollInitial {
+                                didScrollInitial = true
+                                autoFollow = true
+                                showScrollToBottom = false
+                                DispatchQueue.main.async {
+                                    proxy.scrollTo("code-bottom", anchor: .bottom)
+                                }
+                            }
+                        }
+                        .onChange(of: code.selectedSessionId) { _, _ in
+                            didScrollInitial = false
+                            autoFollow = true
+                            showScrollToBottom = false
+                        }
+                        .onChange(of: code.transcript.count) { _, newCount in
+                            if newCount > 0 && !didScrollInitial {
+                                didScrollInitial = true
+                                autoFollow = true
+                                showScrollToBottom = false
+                                DispatchQueue.main.async {
+                                    proxy.scrollTo("code-bottom", anchor: .bottom)
+                                }
+                            } else if autoFollow && (code.isStreaming || newCount > 0) {
+                                proxy.scrollTo("code-bottom", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: lastTranscriptSignature) { _, _ in
+                            if code.isStreaming && autoFollow {
+                                proxy.scrollTo("code-bottom", anchor: .bottom)
+                            }
+                        }
+
+                        // Bottom dock: Jump-to-bottom + Approval Card + Follow-up Composer
+                        VStack(spacing: 8) {
+                            Spacer()
+
+                            if showScrollToBottom {
+                                Button {
+                                    autoFollow = true
+                                    showScrollToBottom = false
+                                    withAnimation(.easeOut(duration: 0.22)) {
+                                        proxy.scrollTo("code-bottom", anchor: .bottom)
+                                    }
+                                } label: {
+                                    Image(systemName: "arrow.down")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(OrbitCodePalette.text(scheme))
+                                        .frame(width: 34, height: 34)
+                                        .background(Circle().fill(OrbitCodePalette.elev3(scheme).opacity(0.95)))
                                 }
                                 .buttonStyle(.plain)
+                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(OrbitCodePalette.redSoft))
-                        }
 
-                        if code.isLoadingSession {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small).tint(OrbitCodePalette.text2(scheme))
-                                Text("Loading session history…")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(OrbitCodePalette.text3(scheme))
+                            if let req = code.activePendingUiRequest {
+                                approvalCard(req)
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
-                            .padding(.vertical, 20)
-                            .frame(maxWidth: .infinity)
-                        } else if code.transcript.isEmpty {
-                            VStack(spacing: 6) {
-                                Text("Connected to local session")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(OrbitCodePalette.text2(scheme))
-                                Text("Send an instruction below to start.")
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(OrbitCodePalette.text3(scheme))
-                            }
-                            .padding(.vertical, 36)
-                            .frame(maxWidth: .infinity)
-                        } else {
-                            ForEach(code.transcript) { item in
-                                transcriptRow(item)
-                                    .id(item.id)
-                            }
-                        }
 
-                        Color.clear
-                            .frame(height: code.activePendingUiRequest != nil ? 236 : 112)
-                            .id("code-bottom")
-                    }
-                    .padding(.horizontal, 14)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onAppear {
-                    if !code.transcript.isEmpty && !didScrollInitial {
-                        didScrollInitial = true
-                        DispatchQueue.main.async {
-                            proxy.scrollTo("code-bottom", anchor: .bottom)
+                            composerBar
                         }
-                    }
-                }
-                .onChange(of: code.selectedSessionId) { _, _ in
-                    didScrollInitial = false
-                }
-                .onChange(of: code.transcript.count) { _, newCount in
-                    if newCount > 0 && !didScrollInitial {
-                        didScrollInitial = true
-                        DispatchQueue.main.async {
-                            proxy.scrollTo("code-bottom", anchor: .bottom)
-                        }
-                    } else if code.isStreaming {
-                        proxy.scrollTo("code-bottom", anchor: .bottom)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+                        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: code.activePendingUiRequest?.requestId)
+                        .zIndex(2)
                     }
                 }
             }
 
             CodeEdgeScrims(
-                topHeight: showModeBar ? 142 : 108,
+                topHeight: 142,
                 bottomHeight: code.activePendingUiRequest != nil ? 220 : 120
             )
+            .allowsHitTesting(false)
 
             // Floating top bar + tonal approval mode switcher
             VStack(spacing: 8) {
@@ -162,9 +235,30 @@ struct CodeSessionView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
 
-                if showModeBar {
-                    modeSwitcherBar
-                        .padding(.horizontal, 14)
+                modeSwitcherBar
+                    .padding(.horizontal, 14)
+
+                if let err = code.errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(OrbitCodePalette.redText)
+                        Text(err)
+                            .font(.system(size: 12))
+                            .foregroundStyle(OrbitCodePalette.redText)
+                            .lineLimit(2)
+                        Spacer()
+                        Button { code.errorMessage = nil } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(OrbitCodePalette.redText.opacity(0.8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(OrbitCodePalette.redSoft))
+                    .padding(.horizontal, 14)
                 }
 
                 if let toast = code.statusToast {
@@ -179,21 +273,10 @@ struct CodeSessionView: View {
 
                 Spacer()
             }
-
-            // Bottom dock: Approval Card + Follow-up Composer
-            VStack(spacing: 8) {
-                Spacer()
-
-                if let req = code.activePendingUiRequest {
-                    approvalCard(req)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                composerBar
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
-            .animation(.spring(response: 0.28, dampingFraction: 0.88), value: code.activePendingUiRequest?.requestId)
+        }
+        .onChange(of: code.activePendingUiRequest?.requestId) { _, _ in
+            uiInputText = ""
+            expandApprovalMessage = false
         }
     }
 
@@ -208,7 +291,13 @@ struct CodeSessionView: View {
                 } label: {
                     Text(opt.label)
                         .font(.system(size: 11.2, weight: .semibold))
-                        .foregroundStyle(active ? Color(red: 0.035, green: 0.035, blue: 0.043) : OrbitCodePalette.text2(scheme))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .foregroundStyle(
+                            active
+                                ? (opt == .yolo ? Color(red: 0.035, green: 0.035, blue: 0.043) : OrbitCodePalette.primaryInk(scheme))
+                                : OrbitCodePalette.text2(scheme)
+                        )
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background(
@@ -340,6 +429,7 @@ struct CodeSessionView: View {
         let p = req.payload
         let isWarn = p.isHighRisk
         let options = p.options ?? []
+        let isSubmitting = code.submittingRequestId == req.requestId
 
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 6) {
@@ -359,10 +449,36 @@ struct CodeSessionView: View {
             }
 
             if let msg = p.message, !msg.isEmpty {
-                Text(msg)
-                    .font(.system(size: 12))
-                    .foregroundStyle(OrbitCodePalette.text2(scheme))
-                    .lineLimit(3)
+                let isLongMsg = msg.count > 140 || msg.components(separatedBy: "\n").count > 3
+                VStack(alignment: .leading, spacing: 4) {
+                    if expandApprovalMessage {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            Text(msg)
+                                .font(.system(size: 12))
+                                .foregroundStyle(OrbitCodePalette.text2(scheme))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxHeight: 160)
+                    } else {
+                        Text(msg)
+                            .font(.system(size: 12))
+                            .foregroundStyle(OrbitCodePalette.text2(scheme))
+                            .lineLimit(4)
+                    }
+                    if isLongMsg {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                expandApprovalMessage.toggle()
+                            }
+                        } label: {
+                            Text(expandApprovalMessage ? "Show less" : "Show more")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(OrbitCodePalette.text3(scheme))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
 
             if let cmd = p.command, !cmd.isEmpty {
@@ -374,7 +490,7 @@ struct CodeSessionView: View {
                         .padding(.vertical, 8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrbitCodePalette.cmdBg))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
             }
 
             if let diff = p.diff, !diff.isEmpty {
@@ -400,38 +516,59 @@ struct CodeSessionView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrbitCodePalette.cmdBg))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
                 }
                 .buttonStyle(.plain)
             }
 
             if p.isInput {
-                HStack(spacing: 8) {
+                VStack(spacing: 8) {
                     TextField(p.placeholder ?? "Enter value…", text: $uiInputText)
                         .font(.system(size: 13))
                         .foregroundStyle(OrbitCodePalette.text(scheme))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.cmdBg))
-                    Button {
-                        let val = uiInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !val.isEmpty else { return }
-                        isSubmittingUi = true
-                        Task {
-                            await code.respondToUiRequest(req, value: val)
-                            uiInputText = ""
-                            isSubmittingUi = false
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
+                    HStack(spacing: 8) {
+                        Button {
+                            Task {
+                                await code.respondToUiRequest(req, confirmed: false, cancelled: true)
+                                uiInputText = ""
+                            }
+                        } label: {
+                            Text("Cancel")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(OrbitCodePalette.redText)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 38)
+                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.redSoft))
                         }
-                    } label: {
-                        Text("Send")
-                            .font(.system(size: 13, weight: .semibold))
+                        .buttonStyle(.plain)
+                        .disabled(isSubmitting)
+
+                        Button {
+                            let val = uiInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !val.isEmpty else { return }
+                            Task {
+                                await code.respondToUiRequest(req, value: val)
+                                uiInputText = ""
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isSubmitting {
+                                    ProgressView().controlSize(.mini).tint(OrbitCodePalette.primaryInk(scheme))
+                                }
+                                Text("Send")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
                             .foregroundStyle(OrbitCodePalette.primaryInk(scheme))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 38)
                             .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.primary(scheme)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSubmitting || uiInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isSubmittingUi || uiInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
 
@@ -440,10 +577,8 @@ struct CodeSessionView: View {
                     HStack(spacing: 6) {
                         ForEach(options, id: \.self) { opt in
                             Button {
-                                isSubmittingUi = true
                                 Task {
                                     await code.respondToUiRequest(req, confirmed: true, value: opt)
-                                    isSubmittingUi = false
                                 }
                             } label: {
                                 Text(opt)
@@ -454,15 +589,13 @@ struct CodeSessionView: View {
                                     .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.surf2(scheme)))
                             }
                             .buttonStyle(.plain)
-                            .disabled(isSubmittingUi)
+                            .disabled(isSubmitting)
                         }
                     }
                 }
                 Button {
-                    isSubmittingUi = true
                     Task {
                         await code.respondToUiRequest(req, confirmed: false, cancelled: true)
-                        isSubmittingUi = false
                     }
                 } label: {
                     Text("Deny")
@@ -473,14 +606,12 @@ struct CodeSessionView: View {
                         .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(OrbitCodePalette.redSoft))
                 }
                 .buttonStyle(.plain)
-                .disabled(isSubmittingUi)
+                .disabled(isSubmitting)
             } else if !p.isInput {
                 HStack(spacing: 8) {
                     Button {
-                        isSubmittingUi = true
                         Task {
                             await code.respondToUiRequest(req, confirmed: false, cancelled: true)
-                            isSubmittingUi = false
                         }
                     } label: {
                         Text("Deny")
@@ -491,17 +622,15 @@ struct CodeSessionView: View {
                             .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(OrbitCodePalette.redSoft))
                     }
                     .buttonStyle(.plain)
-                    .disabled(isSubmittingUi)
+                    .disabled(isSubmitting)
 
                     Button {
-                        isSubmittingUi = true
                         Task {
                             await code.respondToUiRequest(req, confirmed: true)
-                            isSubmittingUi = false
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            if isSubmittingUi {
+                            if isSubmitting {
                                 ProgressView().controlSize(.mini).tint(OrbitCodePalette.primaryInk(scheme))
                             }
                             Text("Approve")
@@ -513,7 +642,7 @@ struct CodeSessionView: View {
                         .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(OrbitCodePalette.primary(scheme)))
                     }
                     .buttonStyle(.plain)
-                    .disabled(isSubmittingUi)
+                    .disabled(isSubmitting)
                 }
             }
         }
@@ -546,6 +675,8 @@ struct CodeSessionView: View {
                         )
                     )
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 148, alignment: .leading)
             }
             .buttonStyle(.plain)
 
@@ -601,6 +732,8 @@ struct CodeSessionView: View {
         guard !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         composerText = ""
         composerFocused = false
+        autoFollow = true
+        showScrollToBottom = false
         code.sendPrompt(txt)
     }
 }
@@ -706,7 +839,7 @@ private struct CodeToolRowView: View {
                         }
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrbitCodePalette.cmdBg))
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
                     }
                     if let out = step.output, !out.isEmpty, step.diff == nil {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -717,7 +850,7 @@ private struct CodeToolRowView: View {
                         }
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrbitCodePalette.cmdBg))
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -786,5 +919,12 @@ private struct CodeInlineDiffPreviewCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct CodeBottomOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }

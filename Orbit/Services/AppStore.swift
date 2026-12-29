@@ -60,6 +60,7 @@ final class AppStore: ObservableObject {
     @Published var isSending = false
     @Published var errorBanner: String?
     @Published var infoBanner: String?
+    @Published var searchError: String? = nil
     @Published var showDrawer = false
     @Published var showSearch = false
     @Published var activeSheet: ActiveSheet?
@@ -80,6 +81,8 @@ final class AppStore: ObservableObject {
     private var streamTask: Task<Void, Never>?
     private var streamingConversationId: String?
     private var flushTask: Task<Void, Never>?
+    private var selectionToken = UUID()
+    private var loadConversationTask: Task<Void, Never>?
 
     // Pending delta batching for smooth 30fps updates
     private var pendingContentDelta = ""
@@ -336,6 +339,10 @@ final class AppStore: ObservableObject {
     }
 
     private func performLocalSignOut(message: String?) {
+        selectionToken = UUID()
+        loadConversationTask?.cancel()
+        loadConversationTask = nil
+        isLoadingConversation = false
         disconnectStreamLocally()
         KeychainStore.clearHubCredentials()
         AuthenticatedImageLoader.shared.clearCache()
@@ -356,6 +363,7 @@ final class AppStore: ObservableObject {
         showDrawer = false
         showSearch = false
         activeSheet = nil
+        searchError = nil
         errorBanner = message
         code.reset()
     }
@@ -422,12 +430,15 @@ final class AppStore: ObservableObject {
     }
 
     func updateDefaultReasoningEffort(_ level: ThinkingLevel) async {
+        let previous = prefs.defaultThinkingLevel
         prefs.defaultThinkingLevel = level
         saveLocalPrefs()
         guard isAuthenticated, !isDemoMode else { return }
         do {
             try await hub.updateSettings(defaultReasoningEffort: level.rawValue)
         } catch {
+            prefs.defaultThinkingLevel = previous
+            saveLocalPrefs()
             errorBanner = error.localizedDescription
         }
     }
@@ -444,6 +455,10 @@ final class AppStore: ObservableObject {
     // MARK: - Conversations
 
     func startNewChat() {
+        selectionToken = UUID()
+        loadConversationTask?.cancel()
+        loadConversationTask = nil
+        isLoadingConversation = false
         disconnectStreamLocally()
         rootMode = .chat
         currentConversation = nil
@@ -452,10 +467,15 @@ final class AppStore: ObservableObject {
     }
 
     func selectConversation(_ id: String) {
+        let token = UUID()
+        selectionToken = token
+        loadConversationTask?.cancel()
+        loadConversationTask = nil
         disconnectStreamLocally()
         rootMode = .chat
         errorBanner = nil
         if isDemoMode {
+            isLoadingConversation = false
             if let existing = demoConversations.first(where: { $0.id == id }) {
                 currentConversation = existing
                 isStreaming = existing.streaming
@@ -463,28 +483,37 @@ final class AppStore: ObservableObject {
             return
         }
         isLoadingConversation = true
-        Task {
+        loadConversationTask = Task { [weak self] in
+            guard let self else { return }
             do {
-                let detail = try await hub.fetchConversation(id: id)
-                currentConversation = detail
-                isLoadingConversation = false
+                let detail = try await self.hub.fetchConversation(id: id)
+                guard !Task.isCancelled, self.selectionToken == token else { return }
+                self.currentConversation = detail
+                self.isLoadingConversation = false
                 if detail.streaming {
-                    isStreaming = true
-                    subscribeToStream(conversationId: id)
+                    self.isStreaming = true
+                    self.subscribeToStream(conversationId: id)
                 } else {
-                    isStreaming = false
+                    self.isStreaming = false
+                }
+            } catch is CancellationError {
+                if self.selectionToken == token {
+                    self.isLoadingConversation = false
                 }
             } catch {
-                isLoadingConversation = false
-                errorBanner = error.localizedDescription
+                guard !Task.isCancelled, self.selectionToken == token else { return }
+                self.isLoadingConversation = false
+                self.errorBanner = error.localizedDescription
             }
         }
     }
 
     func reloadCurrentConversation() async {
+        let token = selectionToken
         guard let id = currentConversation?.id, isAuthenticated, !isDemoMode else { return }
         do {
             let detail = try await hub.fetchConversation(id: id)
+            guard selectionToken == token, currentConversation?.id == id else { return }
             currentConversation = detail
             if detail.streaming {
                 isStreaming = true
@@ -501,6 +530,10 @@ final class AppStore: ObservableObject {
 
     func deleteConversation(_ id: String) {
         if currentConversation?.id == id {
+            selectionToken = UUID()
+            loadConversationTask?.cancel()
+            loadConversationTask = nil
+            isLoadingConversation = false
             disconnectStreamLocally()
             currentConversation = nil
             isStreaming = false
@@ -587,16 +620,23 @@ final class AppStore: ObservableObject {
 
     func searchConversations(query: String) async -> [SearchResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        guard !trimmed.isEmpty else {
+            searchError = nil
+            return []
+        }
         if isDemoMode {
+            searchError = nil
             let low = trimmed.lowercased()
             return conversations
                 .filter { $0.title.lowercased().contains(low) }
                 .map { SearchResult(conversationId: $0.id, title: $0.title, updatedAt: $0.updatedAt, snippet: "Matched in demo conversation") }
         }
         do {
-            return try await hub.search(query: trimmed)
+            let results = try await hub.search(query: trimmed)
+            searchError = nil
+            return results
         } catch {
+            searchError = error.localizedDescription
             return []
         }
     }
@@ -673,15 +713,17 @@ final class AppStore: ObservableObject {
             return
         }
 
+        let initialToken = selectionToken
         errorBanner = nil
         isSending = true
 
         Task {
             defer { isSending = false }
+            var convId: String? = currentConversation?.id
             do {
-                var convId: String
+                let resolvedConvId: String
                 if let existing = currentConversation {
-                    convId = existing.id
+                    resolvedConvId = existing.id
                 } else {
                     let created = try await hub.createConversation(
                         title: nil,
@@ -689,9 +731,10 @@ final class AppStore: ObservableObject {
                         modelId: model.id,
                         systemPrompt: nil,
                         reasoningEffort: prefs.defaultThinkingLevel.reasoningEffortValue,
+                        sendReasoningEffort: true,
                         mcpEnabled: prefs.defaultMCPEnabled
                     )
-                    convId = created.id
+                    resolvedConvId = created.id
                     let detail = ConversationDetail(
                         id: created.id,
                         title: created.title,
@@ -706,15 +749,20 @@ final class AppStore: ObservableObject {
                         updatedAt: created.updatedAt,
                         messages: []
                     )
-                    currentConversation = detail
                     conversations.insert(detail.asSummary, at: 0)
+                    guard selectionToken == initialToken, currentConversation == nil else {
+                        // User switched chats while conversation was being created; do not clobber active chat.
+                        return
+                    }
+                    currentConversation = detail
                 }
+                convId = resolvedConvId
 
                 // Optimistically append user message + assistant placeholder
                 let tempUserId = "tmp_u_\(UUID().uuidString)"
                 let tempAsstId = "tmp_a_\(UUID().uuidString)"
                 let nowMs = Date().timeIntervalSince1970 * 1000
-                if var conv = currentConversation, conv.id == convId {
+                if var conv = currentConversation, conv.id == resolvedConvId {
                     conv.messages.append(ChatMessage(
                         id: tempUserId,
                         role: .user,
@@ -735,35 +783,44 @@ final class AppStore: ObservableObject {
                 }
 
                 let res = try await hub.sendMessage(
-                    conversationId: convId,
+                    conversationId: resolvedConvId,
                     content: trimmed,
                     providerId: model.providerId,
                     modelId: model.id,
                     attachments: attachments.isEmpty ? nil : attachments
                 )
 
+                setConversationStreamingFlag(resolvedConvId, true)
+
+                guard currentConversation?.id == resolvedConvId else { return }
+
                 // Replace temporary IDs with server IDs
-                if var conv = currentConversation, conv.id == convId {
-                    if let uid = res.userMessageId,
+                if var conv = currentConversation, conv.id == resolvedConvId {
+                    if let uid = res.userMessageId, !uid.isEmpty,
                        let idx = conv.messages.firstIndex(where: { $0.id == tempUserId }) {
                         conv.messages[idx].id = uid
                     }
-                    if let aid = res.assistantMessageId,
+                    if let aid = res.assistantMessageId, !aid.isEmpty,
                        let idx = conv.messages.firstIndex(where: { $0.id == tempAsstId }) {
                         conv.messages[idx].id = aid
                     }
                     currentConversation = conv
                 }
 
-                setConversationStreamingFlag(convId, true)
                 isStreaming = true
-                subscribeToStream(conversationId: convId)
+                subscribeToStream(conversationId: resolvedConvId)
             } catch HubError.conflict {
-                errorBanner = "A response is already generating for this chat."
-                await reloadCurrentConversation()
+                if let convId, currentConversation?.id == convId {
+                    errorBanner = "A response is already generating for this chat."
+                    await reloadCurrentConversation()
+                }
             } catch {
-                errorBanner = error.localizedDescription
-                await reloadCurrentConversation()
+                if convId == nil || currentConversation?.id == convId {
+                    errorBanner = error.localizedDescription
+                    if currentConversation?.id == convId {
+                        await reloadCurrentConversation()
+                    }
+                }
             }
         }
     }
@@ -786,8 +843,10 @@ final class AppStore: ObservableObject {
             modelId: model?.id,
             attachments: attachments
         )
-        await reloadCurrentConversation()
         setConversationStreamingFlag(convId, true)
+        guard currentConversation?.id == convId else { return }
+        await reloadCurrentConversation()
+        guard currentConversation?.id == convId else { return }
         isStreaming = true
         subscribeToStream(conversationId: convId)
     }
@@ -805,14 +864,20 @@ final class AppStore: ObservableObject {
                     providerId: model?.providerId,
                     modelId: model?.id
                 )
-                await reloadCurrentConversation()
                 setConversationStreamingFlag(convId, true)
+                guard currentConversation?.id == convId else { return }
+                await reloadCurrentConversation()
+                guard currentConversation?.id == convId else { return }
                 isStreaming = true
                 subscribeToStream(conversationId: convId)
             } catch HubError.conflict {
-                await reloadCurrentConversation()
+                if currentConversation?.id == convId {
+                    await reloadCurrentConversation()
+                }
             } catch {
-                errorBanner = error.localizedDescription
+                if currentConversation?.id == convId {
+                    errorBanner = error.localizedDescription
+                }
             }
         }
     }
@@ -826,9 +891,10 @@ final class AppStore: ObservableObject {
             } catch {
                 // ignore
             }
+            setConversationStreamingFlag(convId, false)
+            guard currentConversation?.id == convId else { return }
             disconnectStreamLocally()
             isStreaming = false
-            setConversationStreamingFlag(convId, false)
             await reloadCurrentConversation()
         }
     }
@@ -864,11 +930,10 @@ final class AppStore: ObservableObject {
                     token: token,
                     conversationId: conversationId
                 ) { [weak self] event in
-                    Task { @MainActor [weak self] in
-                        self?.handleStreamEvent(event, for: conversationId)
-                    }
+                    guard let self else { return }
+                    await self.handleStreamEvent(event, for: conversationId)
                 }
-                if !Task.isCancelled {
+                if !Task.isCancelled && self.streamingConversationId == conversationId {
                     self.flushPendingDeltas()
                     self.isStreaming = false
                     self.setConversationStreamingFlag(conversationId, false)
@@ -880,7 +945,7 @@ final class AppStore: ObservableObject {
             } catch HubError.unauthorized {
                 self.performLocalSignOut(message: "Session expired. Please sign in again.")
             } catch {
-                if !Task.isCancelled {
+                if !Task.isCancelled && self.streamingConversationId == conversationId {
                     self.flushPendingDeltas()
                     self.isStreaming = false
                     self.setConversationStreamingFlag(conversationId, false)
@@ -1054,7 +1119,9 @@ final class AppStore: ObservableObject {
 
     private func ensureStreamingAssistantMessage() -> String {
         guard var conv = currentConversation else { return "" }
-        if let last = conv.messages.last, last.role == .assistant {
+        if let last = conv.messages.last,
+           last.role == .assistant,
+           (last.status == "streaming" || last.id.hasPrefix("tmp_a_")) {
             return last.id
         }
         let id = "tmp_a_\(UUID().uuidString)"
@@ -1065,9 +1132,10 @@ final class AppStore: ObservableObject {
 
     private func updateAssistantMessage(id: String, mutate: (inout ChatMessage) -> Void) {
         guard var conv = currentConversation else { return }
-        if let idx = conv.messages.firstIndex(where: { $0.id == id }) {
+        if !id.isEmpty, let idx = conv.messages.firstIndex(where: { $0.id == id }) {
             mutate(&conv.messages[idx])
-        } else if let idx = conv.messages.lastIndex(where: { $0.role == .assistant }) {
+        } else if let idx = conv.messages.lastIndex(where: { $0.role == .assistant }),
+                  (conv.messages[idx].status == "streaming" || conv.messages[idx].id.hasPrefix("tmp_a_")) {
             if !id.isEmpty { conv.messages[idx].id = id }
             mutate(&conv.messages[idx])
         } else {
@@ -1107,6 +1175,7 @@ final class AppStore: ObservableObject {
             disconnectStreamLocally()
         case .active:
             Task {
+                await refreshSettings()
                 await refreshConversations()
                 if currentConversation != nil {
                     await reloadCurrentConversation()

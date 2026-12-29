@@ -124,7 +124,7 @@ struct CodeRunnersView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrbitCodePalette.cmdBg))
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
                                     .padding(.top, 2)
                             }
                             .padding(14)
@@ -240,74 +240,77 @@ struct CodeRunnersView: View {
 
     private func runnerCard(_ runner: CodeRunner) -> some View {
         let isSelected = code.selectedRunnerId == runner.id
-        return Button {
-            code.selectRunner(runner.id)
-        } label: {
-            HStack(spacing: 11) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(OrbitCodePalette.surf1(scheme))
-                        .frame(width: 34, height: 34)
-                    CodeStatusDot(style: runner.online ? .online : .offline, size: 7.5)
-                }
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                code.selectRunner(runner.id)
+            } label: {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(OrbitCodePalette.surf1(scheme))
+                            .frame(width: 34, height: 34)
+                        CodeStatusDot(style: runner.online ? .online : .offline, size: 7.5)
+                    }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(runner.name)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(OrbitCodePalette.text(scheme))
-                            .lineLimit(1)
-                        Text(runner.osLabel)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(OrbitCodePalette.text3(scheme))
-                            .lineLimit(1)
-                    }
-                    if runner.online {
-                        let rootCount = runner.cwdRoots.count
-                        let sessText = "\(runner.activeSessions) \(runner.activeSessions == 1 ? "session" : "sessions")"
-                        let meta = rootCount > 0 ? "Online · \(sessText) · \(rootCount) \(rootCount == 1 ? "workspace" : "workspaces")" : "Online · \(sessText)"
-                        Text(meta)
-                            .font(.system(size: 11.2))
-                            .foregroundStyle(OrbitCodePalette.text3(scheme))
-                            .lineLimit(1)
-                    } else {
-                        Text("Offline · seen \(CodePathHelpers.relativeTime(from: runner.lastSeenAt))")
-                            .font(.system(size: 11.2))
-                            .foregroundStyle(OrbitCodePalette.text3(scheme))
-                            .lineLimit(1)
-                    }
-                    if !runner.cwdRoots.isEmpty && isSelected {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) {
-                                ForEach(runner.cwdRoots.prefix(4), id: \.self) { root in
-                                    Text(CodePathHelpers.shortPath(root))
-                                        .font(.system(size: 9.8, design: .monospaced))
-                                        .foregroundStyle(OrbitCodePalette.text2(scheme))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2.5)
-                                        .background(Capsule().fill(OrbitCodePalette.surf1(scheme)))
-                                }
-                            }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(runner.name)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(OrbitCodePalette.text(scheme))
+                                .lineLimit(1)
+                            Text(runner.osLabel)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(OrbitCodePalette.text3(scheme))
+                                .lineLimit(1)
                         }
-                        .padding(.top, 3)
+                        if runner.online {
+                            let rootCount = runner.cwdRoots.count
+                            let sessText = "\(runner.activeSessions) \(runner.activeSessions == 1 ? "session" : "sessions")"
+                            let meta = rootCount > 0 ? "Online · \(sessText) · \(rootCount) \(rootCount == 1 ? "workspace" : "workspaces")" : "Online · \(sessText)"
+                            Text(meta)
+                                .font(.system(size: 11.2))
+                                .foregroundStyle(OrbitCodePalette.text3(scheme))
+                                .lineLimit(1)
+                        } else {
+                            Text("Offline · seen \(CodePathHelpers.relativeTime(from: runner.lastSeenAt))")
+                                .font(.system(size: 11.2))
+                                .foregroundStyle(OrbitCodePalette.text3(scheme))
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(OrbitCodePalette.text3(scheme))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if !runner.cwdRoots.isEmpty && isSelected {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(runner.cwdRoots.prefix(4), id: \.self) { root in
+                            Text(CodePathHelpers.shortPath(root))
+                                .font(.system(size: 9.8, design: .monospaced))
+                                .foregroundStyle(OrbitCodePalette.text2(scheme))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(OrbitCodePalette.surf1(scheme)))
+                        }
                     }
                 }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(OrbitCodePalette.text3(scheme))
+                .padding(.leading, 45)
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isSelected ? OrbitCodePalette.surf2(scheme) : OrbitCodePalette.elev1(scheme))
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(isSelected ? OrbitCodePalette.surf2(scheme) : OrbitCodePalette.elev1(scheme))
+        )
     }
 
     private func sessionCard(_ session: CodeSessionSummary, runner: CodeRunner) -> some View {
@@ -383,7 +386,7 @@ struct CodeRunnersView: View {
             .font(.system(size: 11.5, design: .monospaced))
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.cmdBg))
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(OrbitCodePalette.elev1(scheme)))

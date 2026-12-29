@@ -116,7 +116,13 @@ struct CodeNewSessionSheet: View {
                                 } label: {
                                     Text(opt.label)
                                         .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(active ? Color(red: 0.035, green: 0.035, blue: 0.043) : OrbitCodePalette.text2(scheme))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                        .foregroundStyle(
+                                            active
+                                                ? (opt == .yolo ? Color(red: 0.035, green: 0.035, blue: 0.043) : OrbitCodePalette.primaryInk(scheme))
+                                                : OrbitCodePalette.text2(scheme)
+                                        )
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 8)
                                         .background(
@@ -205,7 +211,7 @@ struct CodeNewSessionSheet: View {
                 }
                 .padding(18)
             }
-            .background(OrbitCodePalette.sheetBg.ignoresSafeArea())
+            .background(OrbitCodePalette.sheetBg(scheme).ignoresSafeArea())
             .navigationTitle("New Session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -250,7 +256,6 @@ struct CodeNewSessionSheet: View {
                 mode: mode,
                 prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             )
-            dismiss()
         } catch {
             localError = error.localizedDescription
         }

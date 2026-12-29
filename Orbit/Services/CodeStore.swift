@@ -22,6 +22,8 @@ final class CodeStore: ObservableObject {
     // Live session state
     @Published var transcript: [CodeTranscriptItem] = []
     @Published var pendingUiRequests: [CodeUiRequest] = []
+    @Published var submittingRequestId: String? = nil
+    var isSubmittingUi: Bool { submittingRequestId != nil }
     @Published var approvalMode: ApprovalMode = .auto
     @Published var activeModel: String? = nil
     @Published var isStreaming = false
@@ -113,6 +115,7 @@ final class CodeStore: ObservableObject {
         selectedSessionId = nil
         transcript = []
         pendingUiRequests = []
+        submittingRequestId = nil
         approvalMode = .auto
         activeModel = nil
         isStreaming = false
@@ -349,6 +352,14 @@ final class CodeStore: ObservableObject {
         value: String? = nil,
         cancelled: Bool? = nil
     ) async {
+        guard submittingRequestId != request.requestId else { return }
+        submittingRequestId = request.requestId
+        defer {
+            if submittingRequestId == request.requestId {
+                submittingRequestId = nil
+            }
+        }
+
         if isDemoMode {
             let res = CodeUiResolution(
                 confirmed: confirmed,
@@ -390,6 +401,10 @@ final class CodeStore: ObservableObject {
             // Already resolved elsewhere (e.g., desktop/web) — dismiss cleanly.
             pendingUiRequests.removeAll { $0.requestId == request.requestId }
             showToast("Already resolved on another device")
+        } catch HubError.httpError(let code, _) where code == 404 {
+            // Request was pruned or expired on Hub/runner — dismiss cleanly.
+            pendingUiRequests.removeAll { $0.requestId == request.requestId }
+            showToast("Request expired or already resolved")
         } catch HubError.unauthorized {
             onUnauthorized?()
         } catch {
@@ -486,9 +501,8 @@ final class CodeStore: ObservableObject {
                         sessionId: sessionId,
                         afterSeq: self.lastSeq
                     ) { [weak self] env in
-                        Task { @MainActor [weak self] in
-                            self?.applyRelayEvent(env)
-                        }
+                        guard let self else { return }
+                        await self.applyRelayEvent(env)
                     }
                     backoffNs = 1_000_000_000
                     if !Task.isCancelled {
@@ -568,7 +582,7 @@ final class CodeStore: ObservableObject {
             )
 
         case "rpc.event":
-            handleRpcEvent(p: p, seq: evt.seq, ts: ts)
+            handleRpcEvent(p: p, sessionId: evt.sessionId, seq: evt.seq, ts: ts)
 
         default:
             break
@@ -598,7 +612,7 @@ final class CodeStore: ObservableObject {
         }
     }
 
-    private func handleRpcEvent(p: [String: JSONValue], seq: Int?, ts: Double) {
+    private func handleRpcEvent(p: [String: JSONValue], sessionId: String?, seq: Int?, ts: Double) {
         let innerType = p["type"]?.stringValue ?? ""
 
         switch innerType {
@@ -609,6 +623,46 @@ final class CodeStore: ObservableObject {
             flushPendingDeltas()
             isStreaming = false
             finalizeStreamingAssistant()
+
+        case "message_start":
+            if let msg = p["message"]?.objectValue, msg["role"]?.stringValue == "user" {
+                let text = CodeHistoryNormalizer.extractText(from: msg["content"] ?? msg["text"])
+                if !text.isEmpty {
+                    let alreadyLast: Bool
+                    if case .user(_, let lastText, _) = transcript.last {
+                        alreadyLast = (lastText == text)
+                    } else {
+                        alreadyLast = false
+                    }
+                    if !alreadyLast {
+                        transcript.append(.user(id: "usr_\(seq ?? Int(ts))", text: text, ts: ts))
+                    }
+                }
+            }
+
+        case "session_info_changed":
+            let rawName = p["name"]?.stringValue ?? p["title"]?.stringValue
+            if let name = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                let targetSessionId = sessionId ?? selectedSessionId
+                if let targetSessionId,
+                   let idx = sessions.firstIndex(where: { $0.id == targetSessionId }) {
+                    sessions[idx].title = name
+                }
+            }
+
+        case "model_select":
+            if let model = p["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
+                activeModel = model
+                if let targetSessionId = sessionId ?? selectedSessionId,
+                   let idx = sessions.firstIndex(where: { $0.id == targetSessionId }) {
+                    sessions[idx].model = model
+                }
+            }
+
+        case "approval_mode_changed":
+            if let modeStr = p["mode"]?.stringValue, let mode = ApprovalMode.parse(modeStr) {
+                approvalMode = mode
+            }
 
         case "message_update":
             let ame = p["assistantMessageEvent"]?.objectValue
@@ -621,6 +675,9 @@ final class CodeStore: ObservableObject {
                 }
                 return
             }
+            if !ameType.isEmpty && ameType != "text_delta" {
+                return
+            }
             let delta = ame?["delta"]?.stringValue ?? p["delta"]?.stringValue ?? ""
             if !delta.isEmpty {
                 isStreaming = true
@@ -630,6 +687,42 @@ final class CodeStore: ObservableObject {
 
         case "message_end":
             flushPendingDeltas()
+            if let msg = p["message"]?.objectValue, msg["role"]?.stringValue == "assistant" {
+                let fullText = CodeHistoryNormalizer.extractText(from: msg["content"] ?? msg["text"])
+                let fullReasoning = CodeHistoryNormalizer.extractReasoning(from: msg["content"]?.toAny())
+                if !fullText.isEmpty || fullReasoning != nil {
+                    if let idx = transcript.lastIndex(where: {
+                        if case .assistant(_, _, _, true, _) = $0 { return true }
+                        return false
+                    }), case .assistant(let id, let existingText, let existingReasoning, _, let itemTs) = transcript[idx] {
+                        let resolvedText = existingText.isEmpty ? fullText : existingText
+                        let resolvedReasoning = (existingReasoning?.isEmpty != false) ? fullReasoning : existingReasoning
+                        transcript[idx] = .assistant(
+                            id: id,
+                            text: resolvedText,
+                            reasoning: resolvedReasoning,
+                            streaming: false,
+                            ts: itemTs
+                        )
+                    } else {
+                        let lastMatchesText: Bool
+                        if case .assistant(_, let lastText, _, _, _) = transcript.last {
+                            lastMatchesText = (lastText == fullText)
+                        } else {
+                            lastMatchesText = false
+                        }
+                        if !lastMatchesText {
+                            transcript.append(.assistant(
+                                id: "asst_\(seq ?? Int(ts))",
+                                text: fullText,
+                                reasoning: fullReasoning,
+                                streaming: false,
+                                ts: ts
+                            ))
+                        }
+                    }
+                }
+            }
             finalizeStreamingAssistant()
 
         case "tool_execution_start":

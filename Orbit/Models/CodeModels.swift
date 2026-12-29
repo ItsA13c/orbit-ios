@@ -163,11 +163,28 @@ enum JSONValue: Codable, Equatable, Sendable {
 
 // MARK: - Defensive decoding helpers
 
+private func parseISODateMs(_ raw: String) -> Double? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if let num = Double(trimmed) { return num }
+    let withFrac = ISO8601DateFormatter()
+    withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = withFrac.date(from: trimmed) {
+        return date.timeIntervalSince1970 * 1000
+    }
+    let standard = ISO8601DateFormatter()
+    standard.formatOptions = [.withInternetDateTime]
+    if let date = standard.date(from: trimmed) {
+        return date.timeIntervalSince1970 * 1000
+    }
+    return nil
+}
+
 private extension KeyedDecodingContainer {
     func decodeLossyDouble(forKey key: Key) -> Double? {
         if let d = try? decodeIfPresent(Double.self, forKey: key) { return d }
         if let i = try? decodeIfPresent(Int.self, forKey: key) { return Double(i) }
-        if let s = try? decodeIfPresent(String.self, forKey: key) { return Double(s) }
+        if let s = try? decodeIfPresent(String.self, forKey: key) { return parseISODateMs(s) }
         return nil
     }
 
@@ -296,7 +313,7 @@ struct CodeSessionSummary: Identifiable, Codable, Equatable, Hashable {
         if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
             return t
         }
-        return CodePathHelpers.repoLabel(repo: repo, cwd: cwd)
+        return "New session"
     }
 
     var isLive: Bool {
@@ -976,10 +993,18 @@ enum CodeHistoryNormalizer {
         return name
     }
 
+    private static func parseTimestampMs(_ value: Any?) -> Double? {
+        if value == nil || value is Bool { return nil }
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return parseISODateMs(s) }
+        return nil
+    }
+
     static func normalizeItem(_ raw: Any, index: Int) -> [CodeTranscriptItem] {
         guard let rec = raw as? [String: Any] else { return [] }
-        let ts = (rec["ts"] as? NSNumber)?.doubleValue
-            ?? (rec["createdAt"] as? NSNumber)?.doubleValue
+        let ts = parseTimestampMs(rec["ts"])
+            ?? parseTimestampMs(rec["timestamp"])
+            ?? parseTimestampMs(rec["createdAt"])
             ?? Date().timeIntervalSince1970 * 1000
         let baseId = (rec["id"] as? String) ?? "hist_\(index)"
 

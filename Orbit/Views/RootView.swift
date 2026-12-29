@@ -19,6 +19,7 @@ struct RootView: View {
     @State private var isUploadingImage = false
     @State private var showScrollToBottom = false
     @State private var autoFollow = true
+    @State private var bottomDockHeight: CGFloat = 108
     @GestureState private var drawerDrag: DrawerDragState = .idle
     @FocusState private var composerFocused: Bool
 
@@ -258,11 +259,21 @@ struct RootView: View {
                         if let data = try await item.loadTransferable(type: Data.self) {
                             let att = try await store.uploadImageData(data)
                             pendingAttachments.append(att)
+                        } else {
+                            store.errorBanner = "Couldn't load the selected photo. Please try another image."
                         }
                     } catch {
                         store.errorBanner = error.localizedDescription
                     }
                 }
+            }
+        }
+        .onChange(of: store.selectedModelAllowsImages) { _, allowsImages in
+            if !allowsImages && !pendingAttachments.isEmpty {
+                let count = pendingAttachments.count
+                pendingAttachments.removeAll()
+                let label = store.selectedModelDisplayName
+                store.infoBanner = "Removed \(count) \(count == 1 ? "image" : "images"): \(label) doesn't support images."
             }
         }
         .onChange(of: speech.errorMessage) { _, msg in
@@ -447,7 +458,7 @@ struct RootView: View {
                                     }
                                 }
                                 Color.clear
-                                    .frame(height: 150)
+                                    .frame(height: max(150, bottomDockHeight + 36))
                                     .id("orbit-bottom")
                                     .background(
                                         GeometryReader { geo in
@@ -475,16 +486,18 @@ struct RootView: View {
                             let dist = maxY - outerGeo.size.height
                             let near = dist < 120
                             showScrollToBottom = !near
-                            if near && !autoFollow && !store.isStreaming {
+                            if near && !autoFollow {
                                 autoFollow = true
                             }
                         }
-                        .onChange(of: conv.messages.last?.content) { _, _ in
-                            if store.isStreaming && autoFollow {
+                        .onAppear {
+                            autoFollow = true
+                            showScrollToBottom = false
+                            DispatchQueue.main.async {
                                 proxy.scrollTo("orbit-bottom", anchor: .bottom)
                             }
                         }
-                        .onChange(of: conv.messages.last?.blocks?.count) { _, _ in
+                        .onChange(of: streamingScrollKey(conv.messages.last)) { _, _ in
                             if store.isStreaming && autoFollow {
                                 proxy.scrollTo("orbit-bottom", anchor: .bottom)
                             }
@@ -492,7 +505,9 @@ struct RootView: View {
                         .onChange(of: conv.id) { _, _ in
                             autoFollow = true
                             showScrollToBottom = false
-                            proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                            DispatchQueue.main.async {
+                                proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                            }
                         }
 
                         if showScrollToBottom {
@@ -510,7 +525,7 @@ struct RootView: View {
                                     .orbitGlassCircle()
                             }
                             .buttonStyle(.plain)
-                            .padding(.bottom, 108)
+                            .padding(.bottom, bottomDockHeight + 10)
                             .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         }
                     }
@@ -692,7 +707,25 @@ struct RootView: View {
             .orbitGlass(cornerRadius: 26)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: DockHeightKey.self, value: geo.size.height)
+                }
+            )
         }
+        .onPreferenceChange(DockHeightKey.self) { h in
+            if h > 0 && abs(h - bottomDockHeight) > 0.5 {
+                bottomDockHeight = h
+            }
+        }
+    }
+
+    private func streamingScrollKey(_ msg: ChatMessage?) -> String {
+        guard let msg else { return "" }
+        let blocksCount = msg.blocks?.count ?? 0
+        let lastBlockLen = msg.blocks?.last?.text?.count ?? 0
+        let reasoningLen = msg.reasoning?.count ?? 0
+        return "\(msg.id):\(msg.content.count):\(reasoningLen):\(blocksCount):\(lastBlockLen)"
     }
 
     private enum DisplayItem: Identifiable {
@@ -787,7 +820,7 @@ struct RootView: View {
 
     private func send() {
         let text = inputText
-        let atts = pendingAttachments
+        let atts = store.selectedModelAllowsImages ? pendingAttachments : []
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !atts.isEmpty else { return }
         speech.stop()
         inputText = ""
@@ -829,5 +862,12 @@ private struct BottomOffsetKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+private struct DockHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 108
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }

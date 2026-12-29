@@ -8,6 +8,16 @@ struct SettingsView: View {
 
     @State private var confirmSignOut = false
     @State private var signingOut = false
+    @State private var showMCPServers = false
+
+    private var appVersionLabel: String {
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ver, !ver.isEmpty {
+            return "Orbit · v\(ver)"
+        }
+        return "Orbit"
+    }
 
     var body: some View {
         NavigationStack {
@@ -77,7 +87,7 @@ struct SettingsView: View {
                             detail: "\(store.activeMCPServerCount) active",
                             detailColor: store.activeMCPServerCount > 0 ? OrbitColors.green : OrbitColors.tertiaryText(scheme)
                         ) {
-                            store.activeSheet = .mcpServers
+                            showMCPServers = true
                         }
                     }
                     .orbitCard(cornerRadius: 16)
@@ -163,11 +173,7 @@ struct SettingsView: View {
 
                             Button {
                                 guard let fileURL = store.exportLegacyStateJSON() else { return }
-                                let av = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-                                UIApplication.shared.connectedScenes
-                                    .compactMap { $0 as? UIWindowScene }
-                                    .first?.windows.first?.rootViewController?
-                                    .present(av, animated: true)
+                                presentShareSheet(items: [fileURL])
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "square.and.arrow.up")
@@ -241,7 +247,7 @@ struct SettingsView: View {
                     }
                     .orbitCard(cornerRadius: 16)
 
-                    Text("Orbit · v0.3.1.1")
+                    Text(appVersionLabel)
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)
@@ -256,6 +262,11 @@ struct SettingsView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showMCPServers) {
+                MCPServersView()
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             }
             .confirmationDialog("Sign out of Orbit Hub?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out & revoke device", role: .destructive) {
@@ -309,6 +320,27 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
     }
+
+    private func presentShareSheet(items: [Any]) {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              var top = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                ?? scene.windows.first?.rootViewController else {
+            return
+        }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        let av = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = av.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        top.present(av, animated: true)
+    }
 }
 
 struct GlobalSystemPromptView: View {
@@ -318,6 +350,7 @@ struct GlobalSystemPromptView: View {
 
     @State private var draft = ""
     @State private var saving = false
+    @State private var localError: String? = nil
 
     var body: some View {
         ScrollView {
@@ -335,12 +368,30 @@ struct GlobalSystemPromptView: View {
                     .padding(12)
                     .orbitCard(cornerRadius: 16)
 
+                if let localError {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(OrbitColors.red)
+                        Text(localError)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(OrbitColors.red)
+                    }
+                    .padding(.horizontal, 4)
+                }
+
                 Button {
                     saving = true
+                    localError = nil
+                    store.errorBanner = nil
                     Task {
                         await store.updateGlobalSystemPrompt(draft)
                         saving = false
-                        dismiss()
+                        if let err = store.errorBanner, !err.isEmpty {
+                            localError = err
+                        } else {
+                            dismiss()
+                        }
                     }
                 } label: {
                     HStack {
@@ -358,12 +409,20 @@ struct GlobalSystemPromptView: View {
 
                 if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button(role: .destructive) {
+                        let prev = draft
                         draft = ""
                         saving = true
+                        localError = nil
+                        store.errorBanner = nil
                         Task {
                             await store.updateGlobalSystemPrompt("")
                             saving = false
-                            dismiss()
+                            if let err = store.errorBanner, !err.isEmpty {
+                                draft = prev
+                                localError = err
+                            } else {
+                                dismiss()
+                            }
                         }
                     } label: {
                         Text("Clear global prompt")
@@ -383,6 +442,7 @@ struct GlobalSystemPromptView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             draft = store.globalSystemPrompt
+            localError = nil
         }
     }
 }

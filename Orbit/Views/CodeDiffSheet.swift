@@ -17,6 +17,31 @@ struct CodeDiffSheet: View {
         DiffParser.parse(target.diff, fallbackFile: target.file)
     }
 
+    private var matchingPendingApproval: CodeUiRequest? {
+        guard let req = pendingApproval, !req.resolved else { return nil }
+        let payload = req.payload
+        guard !payload.isInput && !payload.isSelect else { return nil }
+        if let reqDiff = payload.diff, !reqDiff.isEmpty, reqDiff == target.diff {
+            return req
+        }
+        let filePath = parsed.file.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let baseName = (filePath as NSString).lastPathComponent
+        let ignored = Set(["changes", "diff", "patch", "file"])
+        var candidates: [String] = []
+        if filePath.count >= 3 && !ignored.contains(filePath) {
+            candidates.append(filePath)
+        }
+        if baseName.count >= 3 && baseName != filePath && !ignored.contains(baseName) {
+            candidates.append(baseName)
+        }
+        guard !candidates.isEmpty else { return nil }
+        let haystack = [payload.command, payload.message, payload.title]
+            .compactMap { $0?.lowercased() }
+            .joined(separator: " ")
+        guard !haystack.isEmpty else { return nil }
+        return candidates.contains(where: { haystack.contains($0) }) ? req : nil
+    }
+
     var body: some View {
         let p = parsed
         VStack(spacing: 0) {
@@ -88,16 +113,25 @@ struct CodeDiffSheet: View {
             .padding(.bottom, 12)
 
             // Scrollable tonal diff lines (zero borders)
-            ScrollView([.vertical, .horizontal], showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(p.lines) { line in
-                        diffLineRow(line)
+            GeometryReader { geo in
+                ScrollView(wrapLines ? .vertical : [.vertical, .horizontal], showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(p.lines) { line in
+                            diffLineRow(line)
+                        }
                     }
+                    .frame(
+                        width: wrapLines ? geo.size.width : nil,
+                        alignment: .leading
+                    )
+                    .frame(
+                        minWidth: wrapLines ? nil : geo.size.width,
+                        alignment: .leading
+                    )
+                    .padding(.vertical, 6)
                 }
-                .frame(maxWidth: wrapLines ? .infinity : nil, alignment: .leading)
-                .padding(.vertical, 6)
             }
-            .background(OrbitCodePalette.cmdBg)
+            .background(OrbitCodePalette.cmdBg(scheme))
 
             // Footer
             HStack(spacing: 8) {
@@ -107,13 +141,13 @@ struct CodeDiffSheet: View {
                     Text("Done")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(OrbitCodePalette.text(scheme))
-                        .frame(maxWidth: pendingApproval != nil ? 116 : .infinity)
+                        .frame(maxWidth: matchingPendingApproval != nil && onApprovePending != nil ? 116 : .infinity)
                         .frame(height: 44)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OrbitCodePalette.surf2(scheme)))
                 }
                 .buttonStyle(.plain)
 
-                if pendingApproval != nil, let onApprovePending {
+                if matchingPendingApproval != nil, let onApprovePending {
                     Button {
                         onApprovePending()
                         dismiss()
@@ -132,7 +166,7 @@ struct CodeDiffSheet: View {
             .padding(.top, 12)
             .padding(.bottom, 20)
         }
-        .background(OrbitCodePalette.sheetBg.ignoresSafeArea())
+        .background(OrbitCodePalette.sheetBg(scheme).ignoresSafeArea())
     }
 
     @ViewBuilder
@@ -145,7 +179,7 @@ struct CodeDiffSheet: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.025))
+                .background(OrbitCodePalette.surf1(scheme))
         case .meta:
             Text(line.text)
                 .font(.system(size: 10.5, design: .monospaced))

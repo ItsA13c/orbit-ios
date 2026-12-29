@@ -142,6 +142,8 @@ struct EditMessageSheet: View {
                             if let data = try await item.loadTransferable(type: Data.self) {
                                 let att = try await store.uploadImageData(data)
                                 attachments.append(att)
+                            } else {
+                                errorMsg = "Couldn't load the selected photo. Please try another image."
                             }
                         } catch {
                             errorMsg = error.localizedDescription

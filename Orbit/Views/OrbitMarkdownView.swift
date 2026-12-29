@@ -40,17 +40,26 @@ struct OrbitMarkdownView: View {
     var body: some View {
         let blocks = parseBlocks(text)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                renderBlock(block)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
+                renderBlock(block, index: offset)
             }
         }
     }
 
     @ViewBuilder
-    private func renderBlock(_ block: MDBlock) -> some View {
+    private func renderBlock(_ block: MDBlock, index: Int) -> some View {
         switch block {
         case .heading(let level, let t):
-            let size: CGFloat = level == 1 ? 23 : (level == 2 ? 19 : 16.5)
+            let size: CGFloat = {
+                switch level {
+                case 1: return 23
+                case 2: return 19
+                case 3: return 16.5
+                case 4: return 15.5
+                case 5: return 14.5
+                default: return 13.5
+                }
+            }()
             inlineText(t, size: size, weight: .bold)
                 .padding(.top, level == 1 ? 4 : 6)
 
@@ -151,7 +160,7 @@ struct OrbitMarkdownView: View {
             .padding(.leading, CGFloat(indent) * 16 + 4)
 
         case .checkbox(let checked, let t):
-            let key = t
+            let key = "\(index):\(t)"
             let isOn = toggledChecks.contains(key) ? !checked : checked
             Button {
                 if toggledChecks.contains(key) { toggledChecks.remove(key) } else { toggledChecks.insert(key) }
@@ -186,7 +195,7 @@ struct OrbitMarkdownView: View {
                             let align = ci < alignments.count ? alignments[ci] : .leading
                             inlineText(headers[ci], size: 13, weight: .semibold)
                                 .multilineTextAlignment(align)
-                                .frame(maxWidth: .infinity, alignment: frameAlign(align))
+                                .frame(alignment: frameAlign(align))
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 8)
                                 .background(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
@@ -200,7 +209,7 @@ struct OrbitMarkdownView: View {
                                 let align = ci < alignments.count ? alignments[ci] : .leading
                                 inlineText(cell, size: 13, weight: .regular, forceMuted: true)
                                     .multilineTextAlignment(align)
-                                    .frame(maxWidth: .infinity, alignment: frameAlign(align))
+                                    .frame(alignment: frameAlign(align))
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 7)
                             }
@@ -329,21 +338,18 @@ struct OrbitMarkdownView: View {
                 continue
             }
 
-            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+            if isHorizontalRule(trimmed) {
                 flushPara()
                 blocks.append(.divider)
                 i += 1
                 continue
             }
 
-            if trimmed.hasPrefix("### ") {
-                flushPara(); blocks.append(.heading(level: 3, text: String(trimmed.dropFirst(4)))); i += 1; continue
-            }
-            if trimmed.hasPrefix("## ") {
-                flushPara(); blocks.append(.heading(level: 2, text: String(trimmed.dropFirst(3)))); i += 1; continue
-            }
-            if trimmed.hasPrefix("# ") {
-                flushPara(); blocks.append(.heading(level: 1, text: String(trimmed.dropFirst(2)))); i += 1; continue
+            if let heading = parseHeading(trimmed) {
+                flushPara()
+                blocks.append(.heading(level: heading.level, text: heading.text))
+                i += 1
+                continue
             }
 
             if trimmed.hasPrefix(">") {
@@ -408,6 +414,22 @@ struct OrbitMarkdownView: View {
         return blocks
     }
 
+    private func isHorizontalRule(_ trimmed: String) -> Bool {
+        let stripped = trimmed.filter { !$0.isWhitespace }
+        guard stripped.count >= 3, let ch = stripped.first else { return false }
+        guard ch == "-" || ch == "*" || ch == "_" else { return false }
+        return stripped.allSatisfy { $0 == ch }
+    }
+
+    private func parseHeading(_ trimmed: String) -> (level: Int, text: String)? {
+        let hashes = trimmed.prefix(while: { $0 == "#" }).count
+        guard hashes >= 1 && hashes <= 6 else { return nil }
+        let idx = trimmed.index(trimmed.startIndex, offsetBy: hashes)
+        guard idx < trimmed.endIndex, trimmed[idx] == " " else { return nil }
+        let text = String(trimmed[trimmed.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
+        return (hashes, text)
+    }
+
     private func isTableDivider(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
         return t.contains("-") && t.contains("|") && t.allSatisfy { "-|: ".contains($0) }
@@ -416,8 +438,50 @@ struct OrbitMarkdownView: View {
     private func splitTableRow(_ line: String) -> [String] {
         var t = line.trimmingCharacters(in: .whitespaces)
         if t.hasPrefix("|") { t.removeFirst() }
-        if t.hasSuffix("|") { t.removeLast() }
-        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        if t.hasSuffix("|") && !t.hasSuffix("\\|") { t.removeLast() }
+
+        var cells: [String] = []
+        var current = ""
+        var i = t.startIndex
+        var codeFenceCount = 0
+
+        while i < t.endIndex {
+            let ch = t[i]
+            if ch == "`" {
+                var j = i
+                var count = 0
+                while j < t.endIndex && t[j] == "`" {
+                    count += 1
+                    j = t.index(after: j)
+                }
+                if codeFenceCount == 0 {
+                    codeFenceCount = count
+                } else if count == codeFenceCount {
+                    codeFenceCount = 0
+                }
+                current.append(contentsOf: t[i..<j])
+                i = j
+                continue
+            }
+            if codeFenceCount == 0 && ch == "\\" {
+                let next = t.index(after: i)
+                if next < t.endIndex && t[next] == "|" {
+                    current.append("|")
+                    i = t.index(after: next)
+                    continue
+                }
+            }
+            if codeFenceCount == 0 && ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                i = t.index(after: i)
+                continue
+            }
+            current.append(ch)
+            i = t.index(after: i)
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 
     private func parseAlignments(_ line: String) -> [TextAlignment] {
@@ -447,8 +511,10 @@ struct OrbitMarkdownView: View {
         // Real inline LaTeX never starts/ends with whitespace or contains line breaks.
         if expr.first?.isWhitespace == true || expr.last?.isWhitespace == true { return false }
         if expr.contains("\n") { return false }
-        // If closing `$` is immediately followed by a digit, it's almost always a price (e.g. "$10-$20").
-        if let afterClose, afterClose.isNumber { return false }
+        // If closing `$` is immediately followed by a digit or letter, it's likely currency/concatenated prose (e.g. "$10-$20", "$A+$B").
+        if let afterClose, afterClose.isNumber || afterClose.isLetter { return false }
+        // Never treat trailing binary operators like "A+" as standalone inline math.
+        if let last = expr.last, "+-*/".contains(last) { return false }
         // Require explicit math syntax OR a single short identifier (e.g. $x$, $n$), never currency prose.
         let mathChars = Set("\\^_{}=<>+*/±×·≈≠≤≥∑∏∫√")
         let hasMathSyntax = expr.contains(where: { mathChars.contains($0) })
@@ -468,17 +534,27 @@ struct OrbitMarkdownView: View {
         guard s.contains("$") else { return s }
         var out = ""
         var i = s.startIndex
-        var inInlineCode = false
+        var codeFenceCount = 0
         while i < s.endIndex {
             let ch = s[i]
             if ch == "`" {
-                inInlineCode.toggle()
-                out.append(ch)
-                i = s.index(after: i)
+                var j = i
+                var count = 0
+                while j < s.endIndex && s[j] == "`" {
+                    count += 1
+                    j = s.index(after: j)
+                }
+                if codeFenceCount == 0 {
+                    codeFenceCount = count
+                } else if count == codeFenceCount {
+                    codeFenceCount = 0
+                }
+                out.append(contentsOf: s[i..<j])
+                i = j
                 continue
             }
             // Respect escaped `\$` outside inline code spans.
-            if !inInlineCode && ch == "\\" {
+            if codeFenceCount == 0 && ch == "\\" {
                 let next = s.index(after: i)
                 if next < s.endIndex && s[next] == "$" {
                     out.append("$")
@@ -486,7 +562,7 @@ struct OrbitMarkdownView: View {
                     continue
                 }
             }
-            if !inInlineCode && ch == "$" {
+            if codeFenceCount == 0 && ch == "$" {
                 let next = s.index(after: i)
                 if next < s.endIndex && !s[next].isWhitespace, let close = s[next...].firstIndex(of: "$") {
                     let expr = String(s[next..<close])
@@ -560,8 +636,17 @@ struct OrbitMarkdownView: View {
 
         tint(pattern: "\\b(struct|class|enum|func|let|var|return|if|else|for|in|while|import|guard|async|await|try|catch|def|const|function|export|from|curl|true|false|nil|null)\\b", color: kwColor)
         tint(pattern: "\\b[A-Z][A-Za-z0-9_]+\\b", color: typeColor)
-        tint(pattern: "\"([^\"\\\\]|\\\\.)*\"", color: strColor)
-        tint(pattern: "(//[^\\n]*|#[^\\n]*)", color: commentColor)
+        // Match strings and comments in one combined pass so `//` or `#` inside strings are never recolored as comments.
+        if let regex = try? NSRegularExpression(pattern: "(\"([^\"\\\\]|\\\\.)*\")|(//[^\\n]*|#[^\\n]*)", options: []) {
+            let ns = code as NSString
+            for match in regex.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
+                if let range = Range(match.range, in: code),
+                   let aRange = Range(range, in: attr) {
+                    let isString = match.range(at: 1).location != NSNotFound
+                    attr[aRange].foregroundColor = isString ? strColor : commentColor
+                }
+            }
+        }
         return attr
     }
 }

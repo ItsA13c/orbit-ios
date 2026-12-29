@@ -3,9 +3,19 @@ import Foundation
 final class HubStreamClient: @unchecked Sendable {
     private let session: URLSession
 
+    private static let pathSegmentAllowed: CharacterSet = {
+        var set = CharacterSet.urlPathAllowed
+        set.remove(charactersIn: "/?#%")
+        return set
+    }()
+
+    private static func encodePathSegment(_ raw: String) -> String {
+        raw.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) ?? raw
+    }
+
     init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForRequest = 90
         config.timeoutIntervalForResource = 3600
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: config)
@@ -18,10 +28,10 @@ final class HubStreamClient: @unchecked Sendable {
         baseURL: String,
         token: String,
         conversationId: String,
-        onEvent: @escaping @Sendable (StreamEventPayload) -> Void
+        onEvent: @escaping @Sendable (StreamEventPayload) async -> Void
     ) async throws {
         let normalized = HubClient.normalizeBaseURL(baseURL)
-        let encoded = conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversationId
+        let encoded = Self.encodePathSegment(conversationId)
         guard let url = URL(string: "\(normalized)/api/conversations/\(encoded)/stream") else {
             throw HubError.invalidURL
         }
@@ -31,7 +41,7 @@ final class HubStreamClient: @unchecked Sendable {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        req.timeoutInterval = 3600
+        req.timeoutInterval = 90
 
         let (bytes, response) = try await session.bytes(for: req)
         guard let http = response as? HTTPURLResponse else {
@@ -48,15 +58,20 @@ final class HubStreamClient: @unchecked Sendable {
         var lineBuffer = Data()
         var dataLines: [String] = []
 
-        func flushEvent() {
+        func flushEvent() async {
             guard !dataLines.isEmpty else { return }
             let joined = dataLines.joined(separator: "\n")
             dataLines.removeAll(keepingCapacity: true)
-            guard let jsonData = joined.data(using: .utf8),
-                  let evt = try? decoder.decode(StreamEventPayload.self, from: jsonData) else {
+            guard let jsonData = joined.data(using: .utf8) else {
+                NSLog("[OrbitStream] Failed to encode chat SSE payload as UTF-8")
                 return
             }
-            onEvent(evt)
+            do {
+                let evt = try decoder.decode(StreamEventPayload.self, from: jsonData)
+                await onEvent(evt)
+            } catch {
+                NSLog("[OrbitStream] Failed to decode StreamEventPayload: %@ | payload: %@", String(describing: error), joined)
+            }
         }
 
         for try await byte in bytes {
@@ -66,7 +81,7 @@ final class HubStreamClient: @unchecked Sendable {
                     lineBuffer.removeLast()
                 }
                 if lineBuffer.isEmpty {
-                    flushEvent()
+                    await flushEvent()
                 } else if let line = String(data: lineBuffer, encoding: .utf8) {
                     if line.hasPrefix("data:") {
                         var payload = String(line.dropFirst(5))
@@ -86,7 +101,7 @@ final class HubStreamClient: @unchecked Sendable {
             if payload.hasPrefix(" ") { payload.removeFirst() }
             dataLines.append(payload)
         }
-        flushEvent()
+        await flushEvent()
     }
 
     /// Subscribes to `GET /api/code/runners/:runnerId/sessions/:sessionId/stream?afterSeq=...`.
@@ -97,11 +112,11 @@ final class HubStreamClient: @unchecked Sendable {
         runnerId: String,
         sessionId: String,
         afterSeq: Int,
-        onEvent: @escaping @Sendable (CodeRelayEnvelope) -> Void
+        onEvent: @escaping @Sendable (CodeRelayEnvelope) async -> Void
     ) async throws {
         let normalized = HubClient.normalizeBaseURL(baseURL)
-        let rid = runnerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runnerId
-        let sid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let rid = Self.encodePathSegment(runnerId)
+        let sid = Self.encodePathSegment(sessionId)
         var urlString = "\(normalized)/api/code/runners/\(rid)/sessions/\(sid)/stream"
         if afterSeq > 0 {
             urlString += "?afterSeq=\(afterSeq)"
@@ -118,7 +133,7 @@ final class HubStreamClient: @unchecked Sendable {
         if afterSeq > 0 {
             req.setValue("\(afterSeq)", forHTTPHeaderField: "Last-Event-ID")
         }
-        req.timeoutInterval = 3600
+        req.timeoutInterval = 60
 
         let (bytes, response) = try await session.bytes(for: req)
         guard let http = response as? HTTPURLResponse else {
@@ -136,7 +151,7 @@ final class HubStreamClient: @unchecked Sendable {
         var dataLines: [String] = []
         var lastEventId: Int? = nil
 
-        func flushEvent() {
+        func flushEvent() async {
             guard !dataLines.isEmpty else {
                 lastEventId = nil
                 return
@@ -145,15 +160,23 @@ final class HubStreamClient: @unchecked Sendable {
             let eventId = lastEventId
             dataLines.removeAll(keepingCapacity: true)
             lastEventId = nil
-            guard let jsonData = joined.data(using: .utf8),
-                  var evt = try? decoder.decode(CodeRelayEnvelope.self, from: jsonData),
-                  !evt.type.isEmpty else {
+            guard let jsonData = joined.data(using: .utf8) else {
+                NSLog("[OrbitStream] Failed to encode code SSE payload as UTF-8")
                 return
             }
-            if evt.seq == nil, let eventId {
-                evt.seq = eventId
+            do {
+                var evt = try decoder.decode(CodeRelayEnvelope.self, from: jsonData)
+                guard !evt.type.isEmpty else {
+                    NSLog("[OrbitStream] Dropped CodeRelayEnvelope with empty type | payload: %@", joined)
+                    return
+                }
+                if evt.seq == nil, let eventId {
+                    evt.seq = eventId
+                }
+                await onEvent(evt)
+            } catch {
+                NSLog("[OrbitStream] Failed to decode CodeRelayEnvelope: %@ | payload: %@", String(describing: error), joined)
             }
-            onEvent(evt)
         }
 
         for try await byte in bytes {
@@ -163,7 +186,7 @@ final class HubStreamClient: @unchecked Sendable {
                     lineBuffer.removeLast()
                 }
                 if lineBuffer.isEmpty {
-                    flushEvent()
+                    await flushEvent()
                 } else if let line = String(data: lineBuffer, encoding: .utf8) {
                     if line.hasPrefix(":") {
                         // SSE keepalive comment
@@ -187,6 +210,6 @@ final class HubStreamClient: @unchecked Sendable {
             if payload.hasPrefix(" ") { payload.removeFirst() }
             dataLines.append(payload)
         }
-        flushEvent()
+        await flushEvent()
     }
 }

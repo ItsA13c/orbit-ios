@@ -48,7 +48,7 @@ private func groupRenderBlocks(_ blocks: [MessageBlock]) -> [RenderSegment] {
         case "thinking":
             let text = block.text ?? ""
             guard !text.isEmpty else { continue }
-            if case .disclosure(let prevId, let prevReasoning, let prevTools) = out.last {
+            if case .disclosure(let prevId, let prevReasoning, let prevTools) = out.last, prevTools.isEmpty {
                 out[out.count - 1] = .disclosure(
                     id: prevId,
                     reasoning: prevReasoning + text,
@@ -83,12 +83,46 @@ private func groupRenderBlocks(_ blocks: [MessageBlock]) -> [RenderSegment] {
     }
 }
 
+private func parseUserMessageQuotes(_ content: String) -> (quotes: [String], body: String) {
+    var quotes: [String] = []
+    var rest = content.replacingOccurrences(of: "\r\n", with: "\n")
+
+    while rest.hasPrefix(">") {
+        let lines = rest.components(separatedBy: "\n")
+        var qLines: [String] = []
+        var i = 0
+        while i < lines.count && lines[i].hasPrefix(">") {
+            var qLine = String(lines[i].dropFirst())
+            if qLine.hasPrefix(" ") || qLine.hasPrefix("\t") {
+                qLine.removeFirst()
+            }
+            qLines.append(qLine)
+            i += 1
+        }
+        let qText = qLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !qText.isEmpty {
+            quotes.append(qText)
+        }
+        while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
+            i += 1
+        }
+        rest = lines[i...].joined(separator: "\n")
+    }
+
+    return (quotes, rest)
+}
+
 struct MessageRowView: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
     let message: ChatMessage
 
+    private var canEdit: Bool {
+        !store.isStreaming && !message.id.hasPrefix("tmp_u_")
+    }
+
     var body: some View {
+        let parsed = parseUserMessageQuotes(message.content)
         HStack {
             Spacer(minLength: 52)
             VStack(alignment: .trailing, spacing: 6) {
@@ -102,9 +136,7 @@ struct MessageRowView: View {
                     }
                 }
                 if !message.content.isEmpty {
-                    Text(message.content)
-                        .font(.system(size: 15))
-                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                    userBubbleContent(quotes: parsed.quotes, body: parsed.body)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 11)
                         .background(
@@ -122,26 +154,59 @@ struct MessageRowView: View {
                             } label: {
                                 Label("Copy", systemImage: "doc.on.doc")
                             }
-                            Button {
-                                store.activeSheet = .editMessage(message)
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
+                            if canEdit {
+                                Button {
+                                    store.activeSheet = .editMessage(message)
+                                } label: {
+                                    Label("Edit", systemImage: "pencil")
+                                }
                             }
                         }
                 }
 
                 // Subtle inline edit action for easy discovery on touch
-                Button {
-                    store.activeSheet = .editMessage(message)
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(OrbitColors.tertiaryText(scheme).opacity(0.8))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                if canEdit {
+                    Button {
+                        store.activeSheet = .editMessage(message)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(OrbitColors.tertiaryText(scheme).opacity(0.8))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit message")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Edit message")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func userBubbleContent(quotes: [String], body: String) -> some View {
+        if quotes.isEmpty {
+            Text(message.content)
+                .font(.system(size: 15))
+                .foregroundStyle(OrbitColors.primaryText(scheme))
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(quotes.enumerated()), id: \.offset) { _, quote in
+                    Text(quote)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(OrbitColors.secondaryText(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(OrbitColors.secondaryText(scheme).opacity(0.45))
+                                .frame(width: 2)
+                        }
+                }
+                if !body.isEmpty {
+                    Text(body)
+                        .font(.system(size: 15))
+                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                }
             }
         }
     }
@@ -270,11 +335,7 @@ struct AssistantTurnView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 14) {
                 Button {
-                    let av = UIActivityViewController(activityItems: [copyableText], applicationActivities: nil)
-                    UIApplication.shared.connectedScenes
-                        .compactMap { $0 as? UIWindowScene }
-                        .first?.windows.first?.rootViewController?
-                        .present(av, animated: true)
+                    presentShareSheet(items: [copyableText])
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 13.5))
@@ -335,6 +396,27 @@ struct AssistantTurnView: View {
             }
         }
         .padding(.top, 2)
+    }
+
+    private func presentShareSheet(items: [Any]) {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              var top = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                ?? scene.windows.first?.rootViewController else {
+            return
+        }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        let av = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = av.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        top.present(av, animated: true)
     }
 
     private func extractSources(from calls: [HubToolCall]) -> [ExtractedSource] {
@@ -438,10 +520,15 @@ private struct ActivityDisclosureView: View {
 
     private var activitySummary: String {
         if let active = toolCalls.last(where: { !$0.isCompleted }) {
-            return "Using \(active.serverName): \(humanToolName(active.name))"
+            let srv = active.serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tool = humanToolName(active.name)
+            return srv.isEmpty ? "Using \(tool)" : "Using \(srv): \(tool)"
         }
         if !toolCalls.isEmpty {
-            let servers = Array(NSOrderedSet(array: toolCalls.map { $0.serverName })) as? [String] ?? []
+            let cleanServers = toolCalls
+                .map { $0.serverName.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let servers = Array(NSOrderedSet(array: cleanServers)) as? [String] ?? []
             let actions = Array(NSOrderedSet(array: toolCalls.map { pastTenseAction($0.name) })) as? [String] ?? []
             let serverPart = servers.first.map { "Used \($0)" } ?? "Used tools"
             let actionPart = actions.prefix(2).joined(separator: ", ")
@@ -544,7 +631,8 @@ private struct InlineToolStepView: View {
                 return "\(record.name): \(u)"
             }
         }
-        return "\(record.serverName) · \(record.name)"
+        let srv = record.serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return srv.isEmpty ? record.name : "\(srv) · \(record.name)"
     }
 }
 

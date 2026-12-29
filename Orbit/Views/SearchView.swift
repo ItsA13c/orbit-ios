@@ -165,7 +165,18 @@ struct SearchView: View {
                             .padding(.top, 8)
                             .padding(.bottom, 6)
 
-                            if !isSearching && sortedResults.isEmpty {
+                            if !isSearching, let searchError = store.searchError, !searchError.isEmpty {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(OrbitColors.red)
+                                    Text(searchError)
+                                        .font(.system(size: 13.5))
+                                        .foregroundStyle(OrbitColors.red)
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 14)
+                            } else if !isSearching && sortedResults.isEmpty {
                                 emptyState(text: "No matches for \"\(trimmedQuery)\"")
                             } else {
                                 ForEach(sortedResults) { item in
@@ -211,15 +222,21 @@ struct SearchView: View {
                 fieldFocused = true
             }
         }
+        .onDisappear {
+            debounceTask?.cancel()
+            debounceTask = nil
+        }
         .onChange(of: query) { _, newValue in
             debounceTask?.cancel()
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
                 isSearching = false
                 results = []
+                store.searchError = nil
                 return
             }
             isSearching = true
+            store.searchError = nil
             debounceTask = Task {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard !Task.isCancelled else { return }

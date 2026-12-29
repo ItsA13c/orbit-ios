@@ -78,7 +78,7 @@ struct SidebarDrawer: View {
                                 .padding(.vertical, 8)
                         } else {
                             ForEach(store.conversations) { conv in
-                                let active = store.currentConversationId == conv.id
+                                let active = store.rootMode == .chat && store.currentConversationId == conv.id
                                 Button {
                                     store.selectConversation(conv.id)
                                     store.showDrawer = false
@@ -141,11 +141,6 @@ struct SidebarDrawer: View {
                 Rectangle().fill(OrbitColors.border(scheme)).frame(width: 0.8)
             }
             .shadow(color: .black.opacity(0.5), radius: 28, x: 8, y: 0)
-        }
-        .onAppear {
-            if !store.isDemoMode {
-                Task { await code.refreshRunners(silent: true) }
-            }
         }
         .alert("Rename chat", isPresented: Binding(get: { renamingId != nil }, set: { if !$0 { renamingId = nil } })) {
             TextField("Title", text: $renameText)

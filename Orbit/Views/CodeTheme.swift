@@ -70,8 +70,17 @@ enum OrbitCodePalette {
     static let blueSoft = Color(red: 0.576, green: 0.773, blue: 0.992).opacity(0.12)
     static let blueText = Color(red: 0.616, green: 0.773, blue: 0.973)    // #9dc5f8
 
-    static let cmdBg = Color(red: 0.020, green: 0.020, blue: 0.027)       // #050507
-    static let sheetBg = Color(red: 0.043, green: 0.043, blue: 0.055)     // #0b0b0e
+    static func cmdBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.020, green: 0.020, blue: 0.027)       // #050507
+            : Color(red: 0.925, green: 0.925, blue: 0.941)       // #ececf0
+    }
+
+    static func sheetBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.043, green: 0.043, blue: 0.055)       // #0b0b0e
+            : Color(red: 0.961, green: 0.961, blue: 0.969)       // #f5f5f7
+    }
 }
 
 /// Strictly flat status dot with ZERO glow or shadow.
