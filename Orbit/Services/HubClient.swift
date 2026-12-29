@@ -449,6 +449,12 @@ final class HubClient: @unchecked Sendable {
         _ = try await performData(req, authenticated: true)
     }
 
+    func updateSettings(defaultReasoningEffort: String) async throws {
+        let body: [String: Any] = ["defaultReasoningEffort": defaultReasoningEffort]
+        let req = try makeRequest(path: "/api/settings", method: "PATCH", jsonBody: body)
+        _ = try await performData(req, authenticated: true)
+    }
+
     // MARK: - MCP
 
     func fetchMCPServers() async throws -> [MCPServerConfig] {

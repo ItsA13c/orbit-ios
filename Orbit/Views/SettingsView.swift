@@ -43,6 +43,34 @@ struct SettingsView: View {
 
                         divider
 
+                        HStack(spacing: 12) {
+                            Image(systemName: "brain")
+                                .font(.system(size: 15))
+                                .foregroundStyle(OrbitColors.primaryText(scheme))
+                                .frame(width: 22)
+                            Text("Default reasoning")
+                                .font(.system(size: 15, weight: .medium))
+                            Spacer()
+                            Picker(
+                                "",
+                                selection: Binding(
+                                    get: { store.prefs.defaultThinkingLevel },
+                                    set: { level in
+                                        Task { await store.updateDefaultReasoningEffort(level) }
+                                    }
+                                )
+                            ) {
+                                ForEach(ThinkingLevel.allCases) { level in
+                                    Text(level.label).tag(level)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+
+                        divider
+
                         navButton(
                             icon: "puzzlepiece.extension",
                             title: "MCP Servers",

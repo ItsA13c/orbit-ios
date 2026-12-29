@@ -485,12 +485,13 @@ struct HealthResponse: Codable {
 }
 
 struct HubSettingsResponse: Codable {
-    var host: String?
-    var port: Int?
-    var publicUrl: String?
-    var globalSystemPrompt: String?
-    var defaultProviderId: String?
-    var defaultModelId: String?
+    var host: String? = nil
+    var port: Int? = nil
+    var publicUrl: String? = nil
+    var globalSystemPrompt: String? = nil
+    var defaultProviderId: String? = nil
+    var defaultModelId: String? = nil
+    var defaultReasoningEffort: String? = nil
 }
 
 struct StreamEventPayload: Codable {

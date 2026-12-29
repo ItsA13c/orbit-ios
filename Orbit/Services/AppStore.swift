@@ -402,6 +402,10 @@ final class AppStore: ObservableObject {
             globalSystemPrompt = s.globalSystemPrompt ?? ""
             hubDefaultProviderId = s.defaultProviderId
             hubDefaultModelId = s.defaultModelId
+            if let effort = s.defaultReasoningEffort {
+                prefs.defaultThinkingLevel = ThinkingLevel.from(reasoningEffort: effort)
+                saveLocalPrefs()
+            }
         } catch {
             // ignore non-fatal
         }
@@ -412,6 +416,17 @@ final class AppStore: ObservableObject {
         guard isAuthenticated, !isDemoMode else { return }
         do {
             try await hub.updateSettings(globalSystemPrompt: prompt)
+        } catch {
+            errorBanner = error.localizedDescription
+        }
+    }
+
+    func updateDefaultReasoningEffort(_ level: ThinkingLevel) async {
+        prefs.defaultThinkingLevel = level
+        saveLocalPrefs()
+        guard isAuthenticated, !isDemoMode else { return }
+        do {
+            try await hub.updateSettings(defaultReasoningEffort: level.rawValue)
         } catch {
             errorBanner = error.localizedDescription
         }
