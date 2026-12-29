@@ -7,6 +7,7 @@ struct CodeSessionView: View {
     @State private var composerText = ""
     @State private var uiInputText = ""
     @State private var isSubmittingUi = false
+    @State private var didScrollInitial = false
     private let showModeBar = true
     @FocusState private var composerFocused: Bool
 
@@ -92,8 +93,24 @@ struct CodeSessionView: View {
                     .padding(.horizontal, 14)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: code.transcript.count) { _, _ in
-                    if code.isStreaming {
+                .onAppear {
+                    if !code.transcript.isEmpty && !didScrollInitial {
+                        didScrollInitial = true
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("code-bottom", anchor: .bottom)
+                        }
+                    }
+                }
+                .onChange(of: code.selectedSessionId) { _, _ in
+                    didScrollInitial = false
+                }
+                .onChange(of: code.transcript.count) { _, newCount in
+                    if newCount > 0 && !didScrollInitial {
+                        didScrollInitial = true
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("code-bottom", anchor: .bottom)
+                        }
+                    } else if code.isStreaming {
                         proxy.scrollTo("code-bottom", anchor: .bottom)
                     }
                 }
