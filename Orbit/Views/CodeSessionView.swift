@@ -533,7 +533,7 @@ struct CodeSessionView: View {
             .buttonStyle(.plain)
 
             TextField("Message runner…", text: $composerText, axis: .vertical)
-                .lineLimit(1...4)
+                .lineLimit(1...8)
                 .font(.system(size: 13))
                 .foregroundStyle(OrbitCodePalette.text(scheme))
                 .focused($composerFocused)

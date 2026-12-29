@@ -496,7 +496,7 @@ struct RootView: View {
                 }
 
                 TextField("Ask Orbit anything", text: $inputText, axis: .vertical)
-                    .lineLimit(1...5)
+                    .lineLimit(1...10)
                     .font(.system(size: 15.5))
                     .foregroundStyle(OrbitColors.primaryText(scheme))
                     .focused($composerFocused)
