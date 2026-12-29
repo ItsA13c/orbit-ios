@@ -442,21 +442,64 @@ struct OrbitMarkdownView: View {
 
     // MARK: - Math Formatting
 
+    private func looksLikeInlineMath(_ expr: String, afterClose: Character?) -> Bool {
+        guard !expr.isEmpty else { return false }
+        // Real inline LaTeX never starts/ends with whitespace or contains line breaks.
+        if expr.first?.isWhitespace == true || expr.last?.isWhitespace == true { return false }
+        if expr.contains("\n") { return false }
+        // If closing `$` is immediately followed by a digit, it's almost always a price (e.g. "$10-$20").
+        if let afterClose, afterClose.isNumber { return false }
+        // Require explicit math syntax OR a single short identifier (e.g. $x$, $n$), never currency prose.
+        let mathChars = Set("\\^_{}=<>+*/±×·≈≠≤≥∑∏∫√")
+        let hasMathSyntax = expr.contains(where: { mathChars.contains($0) })
+        if hasMathSyntax {
+            // Still guard against "$15/mo" style currency fragments.
+            if expr.first?.isNumber == true && expr.contains("/") { return false }
+            return true
+        }
+        // Reject currency ranges/amounts like "$100—$200" or "$50".
+        if expr.first?.isNumber == true { return false }
+        // Single short variable/symbol like "$x$" or "$N$".
+        if expr.count <= 3 && expr.allSatisfy({ $0.isLetter }) { return true }
+        return false
+    }
+
     private func convertInlineMath(_ s: String) -> String {
         guard s.contains("$") else { return s }
         var out = ""
         var i = s.startIndex
+        var inInlineCode = false
         while i < s.endIndex {
-            if s[i] == "$" {
+            let ch = s[i]
+            if ch == "`" {
+                inInlineCode.toggle()
+                out.append(ch)
+                i = s.index(after: i)
+                continue
+            }
+            // Respect escaped `\$` outside inline code spans.
+            if !inInlineCode && ch == "\\" {
                 let next = s.index(after: i)
-                if next < s.endIndex && s[next] != " ", let close = s[next...].firstIndex(of: "$") {
-                    let expr = String(s[next..<close])
-                    out += prettyLatex(expr)
-                    i = s.index(after: close)
+                if next < s.endIndex && s[next] == "$" {
+                    out.append("$")
+                    i = s.index(after: next)
                     continue
                 }
             }
-            out.append(s[i])
+            if !inInlineCode && ch == "$" {
+                let next = s.index(after: i)
+                if next < s.endIndex && !s[next].isWhitespace, let close = s[next...].firstIndex(of: "$") {
+                    let expr = String(s[next..<close])
+                    let afterIdx = s.index(after: close)
+                    let afterClose: Character? = afterIdx < s.endIndex ? s[afterIdx] : nil
+                    if looksLikeInlineMath(expr, afterClose: afterClose) {
+                        out += prettyLatex(expr)
+                        i = afterIdx
+                        continue
+                    }
+                }
+            }
+            out.append(ch)
             i = s.index(after: i)
         }
         return out
