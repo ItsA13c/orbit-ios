@@ -346,6 +346,32 @@ final class CodeStore: ObservableObject {
         }
     }
 
+    func setModel(_ modelId: String) {
+        let prev = activeModel
+        activeModel = modelId
+        let short = modelId.split(separator: "/").last.map(String.init) ?? modelId
+        if isDemoMode {
+            showToast("Model → \(short)")
+            return
+        }
+        guard let rid = selectedRunnerId, let sid = selectedSessionId else { return }
+        Task {
+            do {
+                try await hub.sendCodeCommand(
+                    runnerId: rid,
+                    sessionId: sid,
+                    command: ["type": "set_model", "model": modelId]
+                )
+                showToast("Model → \(short)")
+            } catch HubError.unauthorized {
+                onUnauthorized?()
+            } catch {
+                activeModel = prev
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func respondToUiRequest(
         _ request: CodeUiRequest,
         confirmed: Bool? = nil,

@@ -2,12 +2,14 @@ import SwiftUI
 
 struct CodeSessionView: View {
     @Environment(\.colorScheme) private var scheme
+    @EnvironmentObject private var store: AppStore
     @ObservedObject var code: CodeStore
 
     @State private var composerText = ""
     @State private var uiInputText = ""
     @State private var expandApprovalMessage = false
     @State private var showPermissionsSheet = false
+    @State private var showModelPickerSheet = false
     @State private var didScrollInitial = false
     @State private var autoFollow = true
     @State private var showScrollToBottom = false
@@ -152,6 +154,13 @@ struct CodeSessionView: View {
                             }
                         }
 
+                        // Edge scrims sit ABOVE the scrolling transcript and BELOW the floating bottom dock & top bar.
+                        CodeEdgeScrims(
+                            topHeight: 96,
+                            bottomHeight: code.activePendingUiRequest != nil ? 220 : 126
+                        )
+                        .allowsHitTesting(false)
+
                         // Bottom dock: Jump-to-bottom + Approval Card + Follow-up Composer
                         VStack(spacing: 8) {
                             Spacer()
@@ -188,12 +197,6 @@ struct CodeSessionView: View {
                     }
                 }
             }
-
-            CodeEdgeScrims(
-                topHeight: 96,
-                bottomHeight: code.activePendingUiRequest != nil ? 220 : 120
-            )
-            .allowsHitTesting(false)
 
             // Floating top bar
             VStack(spacing: 8) {
@@ -281,6 +284,79 @@ struct CodeSessionView: View {
                 .presentationDetents([.height(320)])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showModelPickerSheet) {
+            modelPickerSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    // MARK: - Model Picker Sheet
+
+    private var modelPickerSheet: some View {
+        let currentRaw = code.activeModel ?? code.selectedSession?.model ?? ""
+        let currentShort = currentRaw.split(separator: "/").last.map(String.init) ?? currentRaw
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Model")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(OrbitCodePalette.text(scheme))
+                .padding(.top, 6)
+
+            if store.models.isEmpty {
+                Text("No models loaded from Orbit Hub.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(OrbitCodePalette.text3(scheme))
+                    .padding(.vertical, 20)
+            } else {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(store.models) { model in
+                            let fullId = "\(model.providerId)/\(model.id)"
+                            let active = currentRaw == fullId
+                                || currentRaw == "orbit-hub/\(fullId)"
+                                || currentShort == model.id
+                            Button {
+                                code.setModel("orbit-hub/\(fullId)")
+                                showModelPickerSheet = false
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(model.resolvedDisplayName)
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(OrbitCodePalette.text(scheme))
+                                            .lineLimit(1)
+                                        if let provider = model.providerName, !provider.isEmpty {
+                                            Text(provider)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(OrbitCodePalette.text3(scheme))
+                                        }
+                                    }
+                                    Spacer()
+                                    if active {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(OrbitCodePalette.greenText)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(active ? OrbitCodePalette.surf2(scheme) : OrbitCodePalette.elev1(scheme))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(OrbitCodePalette.sheetBg(scheme).ignoresSafeArea())
     }
 
     // MARK: - Permissions Sheet (opened via /permissions or /mode)
@@ -679,21 +755,22 @@ struct CodeSessionView: View {
         HStack(spacing: 7) {
             Button {
                 composerFocused = false
-                showPermissionsSheet = true
+                showModelPickerSheet = true
             } label: {
-                Text("\(code.approvalMode.shortLabel) · \(shortModelName)")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(code.approvalMode == .yolo ? OrbitCodePalette.amberText : OrbitCodePalette.text(scheme))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        Capsule().fill(
-                            code.approvalMode == .yolo ? OrbitCodePalette.amberSoft : OrbitCodePalette.surf2(scheme)
-                        )
-                    )
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 148, alignment: .leading)
+                HStack(spacing: 4) {
+                    Text(shortModelName)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(OrbitCodePalette.text3(scheme))
+                }
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(OrbitCodePalette.text(scheme))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(OrbitCodePalette.surf2(scheme)))
+                .frame(maxWidth: 148, alignment: .leading)
             }
             .buttonStyle(.plain)
 
