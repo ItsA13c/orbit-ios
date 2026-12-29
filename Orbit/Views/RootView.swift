@@ -1,6 +1,12 @@
 import SwiftUI
 import PhotosUI
 
+private enum DrawerDragState: Equatable {
+    case idle
+    case opening(CGFloat)
+    case closing(CGFloat)
+}
+
 struct RootView: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
@@ -12,7 +18,84 @@ struct RootView: View {
     @State private var isUploadingImage = false
     @State private var showScrollToBottom = false
     @State private var autoFollow = true
+    @GestureState private var drawerDrag: DrawerDragState = .idle
     @FocusState private var composerFocused: Bool
+
+    private var isOpeningDrag: Bool {
+        if case .opening = drawerDrag { return true }
+        return false
+    }
+
+    private func drawerOffset(width: CGFloat) -> CGFloat {
+        switch drawerDrag {
+        case .opening(let dx):
+            return min(0, -width + max(0, dx))
+        case .closing(let dx):
+            return max(-width, min(0, dx))
+        case .idle:
+            return store.showDrawer ? 0 : -width
+        }
+    }
+
+    private func drawerBackdropProgress(width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        let progress = (drawerOffset(width: width) + width) / width
+        return max(0, min(1, progress))
+    }
+
+    private var canSwipeOpenDrawer: Bool {
+        !store.showDrawer
+            && !store.showSearch
+            && store.activeSheet == nil
+            && !(store.rootMode == .code && store.code.selectedSessionId != nil)
+    }
+
+    private func drawerGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .updating($drawerDrag) { value, state, _ in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > abs(dy) * 1.15 else { return }
+
+                if store.showDrawer {
+                    if dx < 0 {
+                        state = .closing(dx)
+                    }
+                } else if canSwipeOpenDrawer && value.startLocation.x <= 34 && dx > 0 {
+                    state = .opening(dx)
+                }
+            }
+            .onChanged { value in
+                if canSwipeOpenDrawer
+                    && value.startLocation.x <= 34
+                    && value.translation.width > 14
+                    && abs(value.translation.width) > abs(value.translation.height) * 1.15
+                {
+                    composerFocused = false
+                }
+            }
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > abs(dy) * 1.15 else { return }
+                let predicted = value.predictedEndTranslation.width
+
+                if store.showDrawer {
+                    if dx < -width * 0.28 || predicted < -width * 0.45 {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                            store.showDrawer = false
+                        }
+                    }
+                } else if canSwipeOpenDrawer && value.startLocation.x <= 34 {
+                    if dx > width * 0.30 || predicted > width * 0.50 {
+                        composerFocused = false
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                            store.showDrawer = true
+                        }
+                    }
+                }
+            }
+    }
 
     var body: some View {
         Group {
@@ -37,110 +120,122 @@ struct RootView: View {
     }
 
     private var authenticatedWorkspace: some View {
-        ZStack(alignment: .leading) {
-            OrbitColors.bg(scheme).ignoresSafeArea()
+        GeometryReader { geo in
+            let drawerWidth = min(336, geo.size.width * 0.83)
+            let backdropAlpha = 0.46 * Double(drawerBackdropProgress(width: drawerWidth))
 
-            // Main workspace (Chat or Orbit Code)
-            if store.rootMode == .code {
-                CodeRunnersView(code: store.code)
-            } else {
-                ZStack {
-                    chatContent
+            ZStack(alignment: .leading) {
+                OrbitColors.bg(scheme).ignoresSafeArea()
 
-                    // Full-bleed top & bottom frosted blur + OLED fade scrims
-                    VStack(spacing: 0) {
-                        ZStack {
-                            Rectangle()
-                                .fill(.ultraThinMaterial)
-                                .mask(
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: .white, location: 0.0),
-                                            .init(color: .white, location: 0.56),
-                                            .init(color: .clear, location: 1.0)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
+                // Main workspace (Chat or Orbit Code)
+                if store.rootMode == .code {
+                    CodeRunnersView(code: store.code)
+                } else {
+                    ZStack {
+                        chatContent
+
+                        // Full-bleed top & bottom frosted blur + OLED fade scrims
+                        VStack(spacing: 0) {
+                            ZStack {
+                                Rectangle()
+                                    .fill(.ultraThinMaterial)
+                                    .mask(
+                                        LinearGradient(
+                                            stops: [
+                                                .init(color: .white, location: 0.0),
+                                                .init(color: .white, location: 0.56),
+                                                .init(color: .clear, location: 1.0)
+                                            ],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
                                     )
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: OrbitColors.bg(scheme).opacity(0.96), location: 0.0),
+                                        .init(color: OrbitColors.bg(scheme).opacity(0.82), location: 0.52),
+                                        .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
                                 )
-                            LinearGradient(
-                                stops: [
-                                    .init(color: OrbitColors.bg(scheme).opacity(0.96), location: 0.0),
-                                    .init(color: OrbitColors.bg(scheme).opacity(0.82), location: 0.52),
-                                    .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                        .frame(height: 150)
+                            }
+                            .frame(height: 150)
 
-                        Spacer()
+                            Spacer()
 
-                        ZStack {
-                            Rectangle()
-                                .fill(.ultraThinMaterial)
-                                .mask(
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: .clear, location: 0.0),
-                                            .init(color: .white, location: 0.36),
-                                            .init(color: .white, location: 1.0)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
+                            ZStack {
+                                Rectangle()
+                                    .fill(.ultraThinMaterial)
+                                    .mask(
+                                        LinearGradient(
+                                            stops: [
+                                                .init(color: .clear, location: 0.0),
+                                                .init(color: .white, location: 0.36),
+                                                .init(color: .white, location: 1.0)
+                                            ],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
                                     )
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 0.0),
+                                        .init(color: OrbitColors.bg(scheme).opacity(0.84), location: 0.44),
+                                        .init(color: OrbitColors.bg(scheme), location: 0.72),
+                                        .init(color: OrbitColors.bg(scheme), location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
                                 )
-                            LinearGradient(
-                                stops: [
-                                    .init(color: OrbitColors.bg(scheme).opacity(0.0), location: 0.0),
-                                    .init(color: OrbitColors.bg(scheme).opacity(0.84), location: 0.44),
-                                    .init(color: OrbitColors.bg(scheme), location: 0.72),
-                                    .init(color: OrbitColors.bg(scheme), location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                            }
+                            .frame(height: 200)
                         }
-                        .frame(height: 200)
+                        .ignoresSafeArea(edges: .vertical)
+                        .allowsHitTesting(false)
+
+                        floatingTopBar
+                        bottomDock
                     }
-                    .ignoresSafeArea(edges: .vertical)
-                    .allowsHitTesting(false)
+                }
 
-                    floatingTopBar
-                    bottomDock
+                // Drawer backdrop (tracks interactive swipe opacity)
+                if store.showDrawer || isOpeningDrag {
+                    Color.black.opacity(backdropAlpha)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                                store.showDrawer = false
+                            }
+                        }
+                        .zIndex(20)
+                }
+
+                // Slide-over sidebar drawer (stays mounted for instant 120fps edge swipe)
+                SidebarDrawer(code: store.code)
+                    .offset(x: drawerOffset(width: drawerWidth))
+                    .opacity(store.showDrawer || isOpeningDrag ? 1 : 0)
+                    .allowsHitTesting(store.showDrawer)
+                    .accessibilityHidden(!store.showDrawer)
+                    .zIndex(30)
+
+                // Full-screen Claude-style search overlay
+                if store.showSearch {
+                    SearchView()
+                        .transition(.opacity)
+                        .zIndex(40)
                 }
             }
-
-            // Drawer backdrop
-            if store.showDrawer {
-                Color.black.opacity(0.46)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                            store.showDrawer = false
-                        }
-                    }
-                    .transition(.opacity)
-                    .zIndex(20)
-            }
-
-            // Slide-over sidebar drawer
-            if store.showDrawer {
-                SidebarDrawer(code: store.code)
-                    .transition(.move(edge: .leading))
-                    .zIndex(30)
-            }
-
-            // Full-screen Claude-style search overlay
-            if store.showSearch {
-                SearchView()
-                    .transition(.opacity)
-                    .zIndex(40)
+            .simultaneousGesture(drawerGesture(width: drawerWidth))
+            .animation(.spring(response: 0.30, dampingFraction: 0.88), value: store.showDrawer)
+            .animation(.easeInOut(duration: 0.2), value: store.showSearch)
+            .onChange(of: store.showDrawer) { _, isOpen in
+                if isOpen && !store.isDemoMode {
+                    Task { await store.code.refreshRunners(silent: true) }
+                }
             }
         }
-        .animation(.spring(response: 0.30, dampingFraction: 0.88), value: store.showDrawer)
-        .animation(.easeInOut(duration: 0.2), value: store.showSearch)
         .sheet(item: $store.activeSheet) { sheet in
             sheetView(for: sheet)
         }
