@@ -14,6 +14,10 @@ on:
         description: "Tag name when creating a release (e.g. v0.1.0)"
         type: string
         default: "v0.1.0"
+      capture_screenshots:
+        description: "Build for iOS Simulator and capture screenshots (~6 min extra)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -66,6 +70,7 @@ jobs:
           path: Orbit-unsigned.ipa
 
       - name: Build for iOS Simulator & capture screenshots
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_screenshots == true
         run: |
           set -eo pipefail
           SIM_UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -130,6 +135,7 @@ jobs:
           ls -lh screenshots/
 
       - name: Upload screenshots artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_screenshots == true
         uses: actions/upload-artifact@v4
         with:
           name: simulator-screenshots
