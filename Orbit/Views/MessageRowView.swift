@@ -12,10 +12,75 @@ struct AssistantTurn: Identifiable {
     var id: String
     var reasoning: String?
     var toolCalls: [HubToolCall]
+    var blocks: [MessageBlock]? = nil
     var content: String
     var stats: GenerationStats?
     var isLastAssistant: Bool
     var isStreaming: Bool
+}
+
+private enum RenderSegment: Identifiable {
+    case disclosure(id: String, reasoning: String, toolCalls: [HubToolCall])
+    case text(id: String, text: String)
+
+    var id: String {
+        switch self {
+        case .disclosure(let id, _, _): return id
+        case .text(let id, _): return id
+        }
+    }
+
+    var isText: Bool {
+        if case .text = self { return true }
+        return false
+    }
+}
+
+private func groupRenderBlocks(_ blocks: [MessageBlock]) -> [RenderSegment] {
+    var out: [RenderSegment] = []
+    for (i, block) in blocks.enumerated() {
+        switch block.type {
+        case "text":
+            let text = block.text ?? ""
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                out.append(.text(id: "txt_\(i)", text: text))
+            }
+        case "thinking":
+            let text = block.text ?? ""
+            guard !text.isEmpty else { continue }
+            if case .disclosure(let prevId, let prevReasoning, let prevTools) = out.last {
+                out[out.count - 1] = .disclosure(
+                    id: prevId,
+                    reasoning: prevReasoning + text,
+                    toolCalls: prevTools
+                )
+            } else {
+                out.append(.disclosure(id: "disc_\(i)", reasoning: text, toolCalls: []))
+            }
+        case "tool":
+            guard let tc = block.asToolCall(fallbackId: "tool_\(i)") else { continue }
+            if case .disclosure(let prevId, let prevReasoning, var prevTools) = out.last {
+                prevTools.append(tc)
+                out[out.count - 1] = .disclosure(
+                    id: prevId,
+                    reasoning: prevReasoning,
+                    toolCalls: prevTools
+                )
+            } else {
+                out.append(.disclosure(id: "disc_\(i)", reasoning: "", toolCalls: [tc]))
+            }
+        default:
+            continue
+        }
+    }
+    return out.filter { seg in
+        switch seg {
+        case .text(_, let t):
+            return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .disclosure(_, let r, let tcs):
+            return !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !tcs.isEmpty
+        }
+    }
 }
 
 struct MessageRowView: View {
@@ -87,36 +152,97 @@ struct AssistantTurnView: View {
     @EnvironmentObject private var store: AppStore
     let turn: AssistantTurn
 
-    @State private var expanded = false
     @State private var showSources = false
     @State private var copied = false
 
+    private var segments: [RenderSegment] {
+        guard let blocks = turn.blocks, !blocks.isEmpty else { return [] }
+        return groupRenderBlocks(blocks)
+    }
+
+    private var hasInterleavedBlocks: Bool {
+        !segments.isEmpty
+    }
+
+    private var allToolCalls: [HubToolCall] {
+        if !turn.toolCalls.isEmpty { return turn.toolCalls }
+        guard let blocks = turn.blocks else { return [] }
+        return blocks.enumerated().compactMap { idx, block in
+            block.asToolCall(fallbackId: "tool_\(idx)")
+        }
+    }
+
     private var hasReasoning: Bool {
-        !(turn.reasoning ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !(turn.reasoning ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return segments.contains { seg in
+            if case .disclosure(_, let r, _) = seg {
+                return !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return false
+        }
     }
 
     private var hasActivity: Bool {
-        hasReasoning || !turn.toolCalls.isEmpty
+        hasReasoning || !allToolCalls.isEmpty
     }
 
     private var anyToolRunning: Bool {
-        turn.toolCalls.contains { !$0.isCompleted }
+        allToolCalls.contains { !$0.isCompleted }
+    }
+
+    private var hasVisibleText: Bool {
+        if hasInterleavedBlocks {
+            return segments.contains { $0.isText }
+        }
+        return !turn.content.isEmpty
+    }
+
+    private var copyableText: String {
+        if !turn.content.isEmpty { return turn.content }
+        return segments.compactMap { seg -> String? in
+            if case .text(_, let t) = seg { return t }
+            return nil
+        }.joined(separator: "\n\n")
     }
 
     private var sources: [ExtractedSource] {
-        extractSources(from: turn.toolCalls)
+        extractSources(from: allToolCalls)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if hasActivity {
-                activityDisclosure
+            if hasInterleavedBlocks {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(segments) { seg in
+                        switch seg {
+                        case .disclosure(_, let reasoning, let toolCalls):
+                            ActivityDisclosureView(
+                                reasoning: reasoning.isEmpty ? nil : reasoning,
+                                toolCalls: toolCalls
+                            )
+                        case .text(_, let text):
+                            OrbitMarkdownView(text: text)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            } else {
+                if hasActivity {
+                    ActivityDisclosureView(
+                        reasoning: turn.reasoning,
+                        toolCalls: turn.toolCalls
+                    )
+                }
+
+                if !turn.content.isEmpty {
+                    OrbitMarkdownView(text: turn.content)
+                        .textSelection(.enabled)
+                }
             }
 
-            if !turn.content.isEmpty {
-                OrbitMarkdownView(text: turn.content)
-                    .textSelection(.enabled)
-            } else if turn.isStreaming && !anyToolRunning {
+            if !hasVisibleText && turn.isStreaming && !anyToolRunning {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text(hasReasoning ? "Thinking…" : "Responding…")
@@ -126,7 +252,7 @@ struct AssistantTurnView: View {
                 .padding(.vertical, 2)
             }
 
-            if !turn.isStreaming && (!turn.content.isEmpty || turn.stats != nil || !sources.isEmpty) {
+            if !turn.isStreaming && (hasVisibleText || turn.stats != nil || !sources.isEmpty) {
                 footerRow
             }
         }
@@ -138,110 +264,13 @@ struct AssistantTurnView: View {
         }
     }
 
-    // MARK: - Claude-style single minimal inline activity line
-
-    private var activityDisclosure: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 7) {
-                    if anyToolRunning {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(OrbitColors.secondaryText(scheme))
-                    } else if !turn.toolCalls.isEmpty {
-                        Image(systemName: turn.toolCalls.contains(where: { $0.isError }) ? "exclamationmark.circle" : "globe")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(turn.toolCalls.contains(where: { $0.isError }) ? OrbitColors.red : OrbitColors.secondaryText(scheme))
-                    }
-
-                    Text(activitySummary)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(OrbitColors.secondaryText(scheme))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    if let dur = totalDurationLabel {
-                        Text(dur)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                            .monospacedDigit()
-                    }
-
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                }
-                .padding(.vertical, 2)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if expanded {
-                HStack(alignment: .top, spacing: 0) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(OrbitColors.border(scheme).opacity(1.6))
-                        .frame(width: 2)
-                        .padding(.vertical, 2)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        if let reasoning = turn.reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            OrbitMarkdownView(text: reasoning, muted: true)
-                        }
-                        ForEach(turn.toolCalls) { tc in
-                            InlineToolStepView(record: tc)
-                        }
-                    }
-                    .padding(.leading, 12)
-                }
-                .padding(.bottom, 2)
-            }
-        }
-    }
-
-    private var activitySummary: String {
-        if let active = turn.toolCalls.last(where: { !$0.isCompleted }) {
-            return "Using \(active.serverName): \(humanToolName(active.name))"
-        }
-        if !turn.toolCalls.isEmpty {
-            let servers = Array(NSOrderedSet(array: turn.toolCalls.map { $0.serverName })) as? [String] ?? []
-            let actions = Array(NSOrderedSet(array: turn.toolCalls.map { pastTenseAction($0.name) })) as? [String] ?? []
-            let serverPart = servers.first.map { "Used \($0)" } ?? "Used tools"
-            let actionPart = actions.prefix(2).joined(separator: ", ")
-            return actionPart.isEmpty ? serverPart : "\(serverPart), \(actionPart)"
-        }
-        return "Thought process"
-    }
-
-    private var totalDurationLabel: String? {
-        let total = turn.toolCalls.compactMap { $0.durationMs }.reduce(0, +)
-        guard total > 0 else { return nil }
-        if total >= 1000 {
-            return String(format: "%.1fs", Double(total) / 1000.0)
-        }
-        return "\(total)ms"
-    }
-
-    private func humanToolName(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "_", with: " ").capitalized
-    }
-
-    private func pastTenseAction(_ raw: String) -> String {
-        let low = raw.lowercased()
-        if low.contains("web_search") || low.contains("search") { return "searched the web" }
-        if low.contains("fetch") || low.contains("read") || low.contains("get") { return "read pages" }
-        if low.contains("write") || low.contains("save") || low.contains("create") { return "updated notes" }
-        return raw.replacingOccurrences(of: "_", with: " ")
-    }
-
     // MARK: - Footer (Actions + Sources stack + Token stats)
 
     private var footerRow: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 14) {
                 Button {
-                    let av = UIActivityViewController(activityItems: [turn.content], applicationActivities: nil)
+                    let av = UIActivityViewController(activityItems: [copyableText], applicationActivities: nil)
                     UIApplication.shared.connectedScenes
                         .compactMap { $0 as? UIWindowScene }
                         .first?.windows.first?.rootViewController?
@@ -252,7 +281,7 @@ struct AssistantTurnView: View {
                 }
 
                 Button {
-                    UIPasteboard.general.string = turn.content
+                    UIPasteboard.general.string = copyableText
                     copied = true
                     Task {
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -327,6 +356,119 @@ struct AssistantTurnView: View {
             }
         }
         return out
+    }
+}
+
+private struct ActivityDisclosureView: View {
+    @Environment(\.colorScheme) private var scheme
+    let reasoning: String?
+    let toolCalls: [HubToolCall]
+
+    @State private var expanded = false
+
+    private var hasReasoning: Bool {
+        !(reasoning ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var anyToolRunning: Bool {
+        toolCalls.contains { !$0.isCompleted }
+    }
+
+    var body: some View {
+        if hasReasoning || !toolCalls.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 7) {
+                        if anyToolRunning {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(OrbitColors.secondaryText(scheme))
+                        } else if !toolCalls.isEmpty {
+                            Image(systemName: toolCalls.contains(where: { $0.isError }) ? "exclamationmark.circle" : "globe")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(toolCalls.contains(where: { $0.isError }) ? OrbitColors.red : OrbitColors.secondaryText(scheme))
+                        }
+
+                        Text(activitySummary)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(OrbitColors.secondaryText(scheme))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if let dur = totalDurationLabel {
+                            Text(dur)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                .monospacedDigit()
+                        }
+
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if expanded {
+                    HStack(alignment: .top, spacing: 0) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(OrbitColors.border(scheme).opacity(1.6))
+                            .frame(width: 2)
+                            .padding(.vertical, 2)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            if let reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                OrbitMarkdownView(text: reasoning, muted: true)
+                            }
+                            ForEach(toolCalls) { tc in
+                                InlineToolStepView(record: tc)
+                            }
+                        }
+                        .padding(.leading, 12)
+                    }
+                    .padding(.bottom, 2)
+                }
+            }
+        }
+    }
+
+    private var activitySummary: String {
+        if let active = toolCalls.last(where: { !$0.isCompleted }) {
+            return "Using \(active.serverName): \(humanToolName(active.name))"
+        }
+        if !toolCalls.isEmpty {
+            let servers = Array(NSOrderedSet(array: toolCalls.map { $0.serverName })) as? [String] ?? []
+            let actions = Array(NSOrderedSet(array: toolCalls.map { pastTenseAction($0.name) })) as? [String] ?? []
+            let serverPart = servers.first.map { "Used \($0)" } ?? "Used tools"
+            let actionPart = actions.prefix(2).joined(separator: ", ")
+            return actionPart.isEmpty ? serverPart : "\(serverPart), \(actionPart)"
+        }
+        return "Thought process"
+    }
+
+    private var totalDurationLabel: String? {
+        let total = toolCalls.compactMap { $0.durationMs }.reduce(0, +)
+        guard total > 0 else { return nil }
+        if total >= 1000 {
+            return String(format: "%.1fs", Double(total) / 1000.0)
+        }
+        return "\(total)ms"
+    }
+
+    private func humanToolName(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    private func pastTenseAction(_ raw: String) -> String {
+        let low = raw.lowercased()
+        if low.contains("web_search") || low.contains("search") { return "searched the web" }
+        if low.contains("fetch") || low.contains("read") || low.contains("get") { return "read pages" }
+        if low.contains("write") || low.contains("save") || low.contains("create") { return "updated notes" }
+        return raw.replacingOccurrences(of: "_", with: " ")
     }
 }
 

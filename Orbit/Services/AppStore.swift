@@ -84,6 +84,7 @@ final class AppStore: ObservableObject {
     // Pending delta batching for smooth 30fps updates
     private var pendingContentDelta = ""
     private var pendingReasoningDelta = ""
+    private var pendingBlockDeltas: [(type: String, delta: String)] = []
     private var pendingTargetMessageId: String?
 
     private var prefsURL: URL {
@@ -828,6 +829,7 @@ final class AppStore: ObservableObject {
         streamingConversationId = nil
         pendingContentDelta = ""
         pendingReasoningDelta = ""
+        pendingBlockDeltas.removeAll(keepingCapacity: true)
         pendingTargetMessageId = nil
     }
 
@@ -880,12 +882,14 @@ final class AppStore: ObservableObject {
         case "snapshot":
             pendingContentDelta = ""
             pendingReasoningDelta = ""
+            pendingBlockDeltas.removeAll(keepingCapacity: true)
             pendingTargetMessageId = evt.messageId
             let msgId = evt.messageId ?? ensureStreamingAssistantMessage()
             updateAssistantMessage(id: msgId) { msg in
                 if let c = evt.content { msg.content = c }
                 if let r = evt.reasoning { msg.reasoning = r.isEmpty ? nil : r }
                 if let tcs = evt.toolCalls { msg.toolCalls = tcs }
+                if let blks = evt.blocks { msg.blocks = blks.isEmpty ? nil : blks }
                 if let s = evt.stats { msg.stats = s }
                 msg.status = evt.status ?? "streaming"
             }
@@ -894,6 +898,7 @@ final class AppStore: ObservableObject {
             if let d = evt.delta, !d.isEmpty {
                 pendingTargetMessageId = evt.messageId
                 pendingContentDelta.append(d)
+                enqueueBlockDelta(type: "text", delta: d)
                 scheduleDeltaFlush()
             }
 
@@ -901,6 +906,7 @@ final class AppStore: ObservableObject {
             if let d = evt.delta, !d.isEmpty {
                 pendingTargetMessageId = evt.messageId
                 pendingReasoningDelta.append(d)
+                enqueueBlockDelta(type: "thinking", delta: d)
                 scheduleDeltaFlush()
             }
 
@@ -909,6 +915,10 @@ final class AppStore: ObservableObject {
             guard let tc = evt.toolCall else { return }
             let msgId = evt.messageId ?? ensureStreamingAssistantMessage()
             updateAssistantMessage(id: msgId) { msg in
+                if msg.blocks == nil || msg.blocks?.isEmpty == true {
+                    let seeded = MessageBlock.seedLegacy(reasoning: msg.reasoning, toolCalls: msg.toolCalls, content: msg.content)
+                    if !seeded.isEmpty { msg.blocks = seeded }
+                }
                 var list = msg.toolCalls ?? []
                 if let idx = list.firstIndex(where: { $0.id == tc.id }) {
                     list[idx] = tc
@@ -916,6 +926,7 @@ final class AppStore: ObservableObject {
                     list.append(tc)
                 }
                 msg.toolCalls = list
+                msg.blocks = MessageBlock.upserting(toolCall: tc, in: msg.blocks)
             }
 
         case "tool_done":
@@ -923,6 +934,10 @@ final class AppStore: ObservableObject {
             guard let tc = evt.toolCall else { return }
             let msgId = evt.messageId ?? ensureStreamingAssistantMessage()
             updateAssistantMessage(id: msgId) { msg in
+                if msg.blocks == nil || msg.blocks?.isEmpty == true {
+                    let seeded = MessageBlock.seedLegacy(reasoning: msg.reasoning, toolCalls: msg.toolCalls, content: msg.content)
+                    if !seeded.isEmpty { msg.blocks = seeded }
+                }
                 var list = msg.toolCalls ?? []
                 if let idx = list.firstIndex(where: { $0.id == tc.id }) {
                     list[idx] = tc
@@ -930,6 +945,7 @@ final class AppStore: ObservableObject {
                     list.append(tc)
                 }
                 msg.toolCalls = list
+                msg.blocks = MessageBlock.upserting(toolCall: tc, in: msg.blocks)
             }
 
         case "title":
@@ -979,21 +995,44 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func enqueueBlockDelta(type: String, delta: String) {
+        if let lastIdx = pendingBlockDeltas.indices.last, pendingBlockDeltas[lastIdx].type == type {
+            pendingBlockDeltas[lastIdx].delta.append(delta)
+        } else {
+            pendingBlockDeltas.append((type: type, delta: delta))
+        }
+    }
+
     private func flushPendingDeltas() {
-        guard !pendingContentDelta.isEmpty || !pendingReasoningDelta.isEmpty else { return }
+        guard !pendingContentDelta.isEmpty || !pendingReasoningDelta.isEmpty || !pendingBlockDeltas.isEmpty else { return }
         let contentChunk = pendingContentDelta
         let reasoningChunk = pendingReasoningDelta
+        let blockDeltas = pendingBlockDeltas
         let targetId = pendingTargetMessageId
         pendingContentDelta = ""
         pendingReasoningDelta = ""
+        pendingBlockDeltas.removeAll(keepingCapacity: true)
 
         let msgId = targetId ?? ensureStreamingAssistantMessage()
         updateAssistantMessage(id: msgId) { msg in
+            if msg.blocks == nil || msg.blocks?.isEmpty == true {
+                let seeded = MessageBlock.seedLegacy(reasoning: msg.reasoning, toolCalls: msg.toolCalls, content: msg.content)
+                if !seeded.isEmpty { msg.blocks = seeded }
+            }
             if !contentChunk.isEmpty {
                 msg.content.append(contentChunk)
             }
             if !reasoningChunk.isEmpty {
                 msg.reasoning = (msg.reasoning ?? "") + reasoningChunk
+            }
+            if !blockDeltas.isEmpty {
+                var nextBlocks = msg.blocks ?? []
+                for entry in blockDeltas {
+                    nextBlocks = MessageBlock.appending(entry.delta, type: entry.type, to: nextBlocks)
+                }
+                if !nextBlocks.isEmpty {
+                    msg.blocks = nextBlocks
+                }
             }
         }
     }
@@ -1378,8 +1417,8 @@ A final short closing paragraph showcasing Orbit Hub's clean OLED typography.
                 ChatMessage(
                     id: "m4",
                     role: .assistant,
-                    content: "On **Gemma 4 26B-A4B**, only **5 of 30 layers** keep full global attention — the other 25 use a fixed 1,024-token sliding window.\n\nWith `--kv int8`, **128K context** uses about **1.33 GiB** of VRAM (roughly half of FP16's 2.50 GiB), with cosine similarity `0.99995` vs FP16.",
-                    reasoning: "• Question asks about --kv int8 VRAM footprint on Gemma 4 26B-A4B at 128K.\n• Query Strata Docs MCP server first, then verify the 5 global layers math.",
+                    content: "I checked the Strata docs for `Q8_KV` — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale) with cosine similarity `0.99995` vs FP16.\n\nOn **Gemma 4 26B-A4B**, only **5 of 30 layers** keep full global attention — the other 25 use a fixed 1,024-token sliding window.\n\nWith `--kv int8`, **128K context** uses about **1.33 GiB** of VRAM (roughly half of FP16's 2.50 GiB).",
+                    reasoning: "• Question asks about --kv int8 VRAM footprint on Gemma 4 26B-A4B at 128K.\n• Query Strata Docs MCP server first, then verify the 5 global layers math.\n• Confirm 5 of 30 layers keep full global attention.",
                     toolCalls: [
                         HubToolCall(
                             id: "call_1",
@@ -1390,6 +1429,21 @@ A final short closing paragraph showcasing Orbit Hub's clean OLED typography.
                             durationMs: 142,
                             error: nil
                         )
+                    ],
+                    blocks: [
+                        .thinking("• Question asks about --kv int8 VRAM footprint on Gemma 4 26B-A4B at 128K.\n• Query Strata Docs MCP server first, then verify the 5 global layers math."),
+                        .tool(HubToolCall(
+                            id: "call_1",
+                            name: "search_docs",
+                            serverName: "Strata Docs",
+                            args: "{\n  \"query\": \"gemma4 --kv int8 Q8_KV\"\n}",
+                            result: "docs/Q8_KV.md (https://github.com/simplexai-labs/PolyStrata/blob/main/docs/Q8_KV.md) — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale). cos(attend, attend_int8) = 0.99995.",
+                            durationMs: 142,
+                            error: nil
+                        )),
+                        .text("I checked the Strata docs for `Q8_KV` — Gemma 4 uses int8/int8k (Q8_0 layout, 32-value blocks + fp16 scale) with cosine similarity `0.99995` vs FP16."),
+                        .thinking("• Confirm how many layers keep full global attention on 26B-A4B so the 128K VRAM estimate is accurate."),
+                        .text("On **Gemma 4 26B-A4B**, only **5 of 30 layers** keep full global attention — the other 25 use a fixed 1,024-token sliding window.\n\nWith `--kv int8`, **128K context** uses about **1.33 GiB** of VRAM (roughly half of FP16's 2.50 GiB).")
                     ],
                     stats: GenerationStats(tokPerSec: 91.4, ttftSec: 0.51, tokens: 184, durationSec: 2.0)
                 )

@@ -383,6 +383,11 @@ struct RootView: View {
                                 proxy.scrollTo("orbit-bottom", anchor: .bottom)
                             }
                         }
+                        .onChange(of: conv.messages.last?.blocks?.count) { _, _ in
+                            if store.isStreaming && autoFollow {
+                                proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                            }
+                        }
                         .onChange(of: conv.id) { _, _ in
                             autoFollow = true
                             showScrollToBottom = false
@@ -604,6 +609,8 @@ struct RootView: View {
         var reasoningParts: [String] = []
         var toolCalls: [HubToolCall] = []
         var contentParts: [String] = []
+        var blocks: [MessageBlock] = []
+        var allHaveBlocks = true
         var lastStats: GenerationStats?
         var turnId: String?
 
@@ -615,6 +622,7 @@ struct RootView: View {
                 id: id,
                 reasoning: reasoning.isEmpty ? nil : reasoning,
                 toolCalls: toolCalls,
+                blocks: (allHaveBlocks && !blocks.isEmpty) ? blocks : nil,
                 content: content,
                 stats: lastStats,
                 isLastAssistant: isLast,
@@ -623,6 +631,8 @@ struct RootView: View {
             reasoningParts.removeAll()
             toolCalls.removeAll()
             contentParts.removeAll()
+            blocks.removeAll()
+            allHaveBlocks = true
             lastStats = nil
             turnId = nil
         }
@@ -642,6 +652,11 @@ struct RootView: View {
                 }
                 if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     contentParts.append(msg.content)
+                }
+                if let blks = msg.blocks, !blks.isEmpty {
+                    blocks.append(contentsOf: blks)
+                } else {
+                    allHaveBlocks = false
                 }
                 if let s = msg.stats { lastStats = s }
             case .tool, .system:

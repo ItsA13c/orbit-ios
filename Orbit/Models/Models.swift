@@ -70,6 +70,45 @@ struct HubToolCall: Identifiable, Codable, Equatable {
     var durationMs: Int? = nil
     var error: String? = nil
 
+    enum CodingKeys: String, CodingKey {
+        case id, name, serverName, args, result, durationMs, error
+    }
+
+    init(
+        id: String,
+        name: String,
+        serverName: String,
+        args: String,
+        result: String? = nil,
+        durationMs: Int? = nil,
+        error: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.serverName = serverName
+        self.args = args
+        self.result = result
+        self.durationMs = durationMs
+        self.error = error
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "tool"
+        serverName = try c.decodeIfPresent(String.self, forKey: .serverName) ?? ""
+        args = try c.decodeIfPresent(String.self, forKey: .args) ?? "{}"
+        result = try c.decodeIfPresent(String.self, forKey: .result)
+        if let ms = try? c.decode(Int.self, forKey: .durationMs) {
+            durationMs = ms
+        } else if let msDouble = try? c.decode(Double.self, forKey: .durationMs) {
+            durationMs = Int(msDouble)
+        } else {
+            durationMs = nil
+        }
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
     var isError: Bool {
         if let e = error, !e.isEmpty { return true }
         return false
@@ -77,6 +116,141 @@ struct HubToolCall: Identifiable, Codable, Equatable {
 
     var isCompleted: Bool {
         result != nil || isError || durationMs != nil
+    }
+}
+
+struct MessageBlock: Codable, Equatable {
+    var type: String
+    var text: String? = nil
+    var id: String? = nil
+    var name: String? = nil
+    var serverName: String? = nil
+    var args: String? = nil
+    var result: String? = nil
+    var durationMs: Int? = nil
+    var error: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case type, text, id, name, serverName, args, result, durationMs, error
+    }
+
+    init(
+        type: String,
+        text: String? = nil,
+        id: String? = nil,
+        name: String? = nil,
+        serverName: String? = nil,
+        args: String? = nil,
+        result: String? = nil,
+        durationMs: Int? = nil,
+        error: String? = nil
+    ) {
+        self.type = type
+        self.text = text
+        self.id = id
+        self.name = name
+        self.serverName = serverName
+        self.args = args
+        self.result = result
+        self.durationMs = durationMs
+        self.error = error
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? "unknown"
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        serverName = try c.decodeIfPresent(String.self, forKey: .serverName)
+        args = try c.decodeIfPresent(String.self, forKey: .args)
+        result = try c.decodeIfPresent(String.self, forKey: .result)
+        if let ms = try? c.decode(Int.self, forKey: .durationMs) {
+            durationMs = ms
+        } else if let msDouble = try? c.decode(Double.self, forKey: .durationMs) {
+            durationMs = Int(msDouble)
+        } else {
+            durationMs = nil
+        }
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    static func thinking(_ text: String) -> MessageBlock {
+        MessageBlock(type: "thinking", text: text)
+    }
+
+    static func text(_ text: String) -> MessageBlock {
+        MessageBlock(type: "text", text: text)
+    }
+
+    static func tool(_ tc: HubToolCall) -> MessageBlock {
+        MessageBlock(
+            type: "tool",
+            id: tc.id,
+            name: tc.name,
+            serverName: tc.serverName,
+            args: tc.args,
+            result: tc.result,
+            durationMs: tc.durationMs,
+            error: tc.error
+        )
+    }
+
+    func asToolCall(fallbackId: String) -> HubToolCall? {
+        guard type == "tool" else { return nil }
+        let resolvedId: String
+        if let rawId = id, !rawId.isEmpty {
+            resolvedId = rawId
+        } else {
+            resolvedId = fallbackId
+        }
+        return HubToolCall(
+            id: resolvedId,
+            name: name ?? "tool",
+            serverName: serverName ?? "",
+            args: args ?? "{}",
+            result: result,
+            durationMs: durationMs,
+            error: error
+        )
+    }
+
+    static func seedLegacy(reasoning: String?, toolCalls: [HubToolCall]?, content: String) -> [MessageBlock] {
+        var seeded: [MessageBlock] = []
+        if let r = reasoning, !r.isEmpty {
+            seeded.append(.thinking(r))
+        }
+        if let tcs = toolCalls {
+            for tc in tcs {
+                seeded.append(.tool(tc))
+            }
+        }
+        if !content.isEmpty {
+            seeded.append(.text(content))
+        }
+        return seeded
+    }
+
+    static func appending(_ delta: String, type: String, to blocks: [MessageBlock]?) -> [MessageBlock] {
+        var next = blocks ?? []
+        guard !delta.isEmpty else { return next }
+        if let lastIdx = next.indices.last, next[lastIdx].type == type {
+            next[lastIdx].text = (next[lastIdx].text ?? "") + delta
+        } else {
+            next.append(MessageBlock(type: type, text: delta))
+        }
+        return next
+    }
+
+    static func upserting(toolCall: HubToolCall, in blocks: [MessageBlock]?) -> [MessageBlock] {
+        var next = blocks ?? []
+        let block = MessageBlock.tool(toolCall)
+        if let idx = next.firstIndex(where: { $0.type == "tool" && $0.id == toolCall.id }) {
+            next[idx] = block
+        } else {
+            next.append(block)
+        }
+        return next
     }
 }
 
@@ -105,13 +279,14 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var id: String
     var role: MessageRole
     var content: String
-    var reasoning: String?
-    var toolCalls: [HubToolCall]?
-    var attachments: [ImageAttachment]?
-    var stats: GenerationStats?
-    var status: String?
-    var seq: Int?
-    var createdAt: Double?
+    var reasoning: String? = nil
+    var toolCalls: [HubToolCall]? = nil
+    var blocks: [MessageBlock]? = nil
+    var attachments: [ImageAttachment]? = nil
+    var stats: GenerationStats? = nil
+    var status: String? = nil
+    var seq: Int? = nil
+    var createdAt: Double? = nil
 
     init(
         id: String = UUID().uuidString,
@@ -119,6 +294,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
         content: String,
         reasoning: String? = nil,
         toolCalls: [HubToolCall]? = nil,
+        blocks: [MessageBlock]? = nil,
         attachments: [ImageAttachment]? = nil,
         stats: GenerationStats? = nil,
         status: String? = "done",
@@ -130,6 +306,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
         self.content = content
         self.reasoning = reasoning
         self.toolCalls = toolCalls
+        self.blocks = blocks
         self.attachments = attachments
         self.stats = stats
         self.status = status
@@ -318,17 +495,18 @@ struct HubSettingsResponse: Codable {
 
 struct StreamEventPayload: Codable {
     var type: String
-    var conversationId: String?
-    var messageId: String?
-    var delta: String?
-    var content: String?
-    var reasoning: String?
-    var toolCall: HubToolCall?
-    var toolCalls: [HubToolCall]?
-    var title: String?
-    var stats: GenerationStats?
-    var error: String?
-    var status: String?
+    var conversationId: String? = nil
+    var messageId: String? = nil
+    var delta: String? = nil
+    var content: String? = nil
+    var reasoning: String? = nil
+    var toolCall: HubToolCall? = nil
+    var toolCalls: [HubToolCall]? = nil
+    var blocks: [MessageBlock]? = nil
+    var title: String? = nil
+    var stats: GenerationStats? = nil
+    var error: String? = nil
+    var status: String? = nil
 }
 
 struct LocalPreferences: Codable, Equatable {
