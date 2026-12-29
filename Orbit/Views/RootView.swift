@@ -13,6 +13,7 @@ struct RootView: View {
     @StateObject private var speech = SpeechDictation()
 
     @State private var inputText = ""
+    @State private var greeting = OrbitGreetings.pick()
     @State private var pendingPhotos: [PhotosPickerItem] = []
     @State private var pendingAttachments: [ImageAttachment] = []
     @State private var isUploadingImage = false
@@ -233,6 +234,11 @@ struct RootView: View {
             .onChange(of: store.showDrawer) { _, isOpen in
                 if isOpen && !store.isDemoMode {
                     Task { await store.code.refreshRunners(silent: true) }
+                }
+            }
+            .onChange(of: store.currentConversation?.id) { oldId, newId in
+                if oldId != nil && newId == nil {
+                    greeting = OrbitGreetings.pick()
                 }
             }
         }
@@ -516,9 +522,11 @@ struct RootView: View {
                     color: scheme == .dark ? .white : OrbitColors.primaryText(scheme),
                     size: 118
                 )
-                Text("What can I help with?")
+                Text(store.isDemoMode ? "What can I help with?" : greeting)
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.6)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
                     .foregroundStyle(OrbitColors.primaryText(scheme))
                 if let model = store.selectedModel {
                     let suffix = model.providerName.map { " · \($0)" } ?? ""
