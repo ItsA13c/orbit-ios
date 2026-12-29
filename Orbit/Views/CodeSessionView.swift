@@ -7,6 +7,7 @@ struct CodeSessionView: View {
     @State private var composerText = ""
     @State private var uiInputText = ""
     @State private var expandApprovalMessage = false
+    @State private var showPermissionsSheet = false
     @State private var didScrollInitial = false
     @State private var autoFollow = true
     @State private var showScrollToBottom = false
@@ -55,8 +56,8 @@ struct CodeSessionView: View {
                 ScrollViewReader { proxy in
                     ZStack(alignment: .bottom) {
                         ScrollView(showsIndicators: false) {
-                            LazyVStack(alignment: .leading, spacing: 10) {
-                                Color.clear.frame(height: 102)
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                Color.clear.frame(height: 60)
 
                                 if code.isLoadingSession {
                                     HStack(spacing: 8) {
@@ -189,12 +190,12 @@ struct CodeSessionView: View {
             }
 
             CodeEdgeScrims(
-                topHeight: 142,
+                topHeight: 96,
                 bottomHeight: code.activePendingUiRequest != nil ? 220 : 120
             )
             .allowsHitTesting(false)
 
-            // Floating top bar + tonal approval mode switcher
+            // Floating top bar
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
                     CodeCircleButton(systemName: "chevron.left") {
@@ -234,9 +235,6 @@ struct CodeSessionView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
-
-                modeSwitcherBar
-                    .padding(.horizontal, 14)
 
                 if let err = code.errorMessage {
                     HStack(spacing: 8) {
@@ -278,41 +276,63 @@ struct CodeSessionView: View {
             uiInputText = ""
             expandApprovalMessage = false
         }
+        .sheet(isPresented: $showPermissionsSheet) {
+            permissionsSheet
+                .presentationDetents([.height(320)])
+                .presentationDragIndicator(.visible)
+        }
     }
 
-    // MARK: - Approval Mode Segmented Control
+    // MARK: - Permissions Sheet (opened via /permissions or /mode)
 
-    private var modeSwitcherBar: some View {
-        HStack(spacing: 2) {
-            ForEach(ApprovalMode.allCases) { opt in
-                let active = code.approvalMode == opt
-                Button {
-                    code.setMode(opt)
-                } label: {
-                    Text(opt.label)
-                        .font(.system(size: 11.2, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .foregroundStyle(
-                            active
-                                ? (opt == .yolo ? Color(red: 0.035, green: 0.035, blue: 0.043) : OrbitCodePalette.primaryInk(scheme))
-                                : OrbitCodePalette.text2(scheme)
-                        )
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+    private var permissionsSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Permissions")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(OrbitCodePalette.text(scheme))
+                .padding(.top, 6)
+
+            VStack(spacing: 6) {
+                ForEach(ApprovalMode.allCases) { opt in
+                    let active = code.approvalMode == opt
+                    Button {
+                        code.setMode(opt)
+                        showPermissionsSheet = false
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(opt.label)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(opt == .yolo ? OrbitCodePalette.amberText : OrbitCodePalette.text(scheme))
+                                Text(opt.description)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(OrbitCodePalette.text3(scheme))
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            if active {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(opt == .yolo ? OrbitCodePalette.amberText : OrbitCodePalette.greenText)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
                         .background(
-                            Capsule().fill(
-                                active
-                                    ? (opt == .yolo ? OrbitCodePalette.amber : OrbitCodePalette.primary(scheme))
-                                    : .clear
-                            )
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(active ? OrbitCodePalette.surf2(scheme) : OrbitCodePalette.elev1(scheme))
                         )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+
+            Spacer(minLength: 0)
         }
-        .padding(3)
-        .background(Capsule().fill(OrbitCodePalette.elev2(scheme).opacity(0.92)))
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(OrbitCodePalette.sheetBg(scheme).ignoresSafeArea())
     }
 
     // MARK: - Transcript Rows
@@ -658,11 +678,8 @@ struct CodeSessionView: View {
     private var composerBar: some View {
         HStack(spacing: 7) {
             Button {
-                let order = ApprovalMode.allCases
-                if let idx = order.firstIndex(of: code.approvalMode) {
-                    let next = order[(idx + 1) % order.count]
-                    code.setMode(next)
-                }
+                composerFocused = false
+                showPermissionsSheet = true
             } label: {
                 Text("\(code.approvalMode.shortLabel) · \(shortModelName)")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
@@ -728,8 +745,29 @@ struct CodeSessionView: View {
     }
 
     private func sendPrompt() {
+        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        // Handle /permissions and /mode slash commands locally.
+        if trimmed.hasPrefix("/") {
+            let parts = trimmed.split(maxSplits: 1, whereSeparator: { $0.isWhitespace }).map(String.init)
+            let cmd = parts[0].lowercased()
+            if cmd == "/permissions" || cmd == "/permission" || cmd == "/mode" {
+                composerText = ""
+                composerFocused = false
+                if parts.count == 2 {
+                    let arg = parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if let parsed = ApprovalMode.parse(arg) {
+                        code.setMode(parsed)
+                        return
+                    }
+                }
+                showPermissionsSheet = true
+                return
+            }
+        }
+
         let txt = composerText
-        guard !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         composerText = ""
         composerFocused = false
         autoFollow = true
@@ -784,6 +822,37 @@ private struct CodeToolRowView: View {
     @Environment(\.colorScheme) private var scheme
     let step: CodeToolStep
     @State private var expanded = false
+    @State private var copied = false
+
+    private var headerSummary: String? {
+        let s = step.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        let lowS = s.lowercased()
+        let lowVerb = step.shortVerb.lowercased()
+        let lowName = step.name.lowercased()
+        // Never duplicate "read read", "edit edit", or "exec bash".
+        if lowS == lowVerb || lowS == lowName { return nil }
+        return s
+    }
+
+    private var showArgsBlock: Bool {
+        guard let args = step.args?.trimmingCharacters(in: .whitespacesAndNewlines), !args.isEmpty else {
+            return false
+        }
+        // Skip redundant JSON args for read/edit when the target path is already in the header.
+        if (step.verbKind == .read || step.verbKind == .edit), headerSummary != nil, args.count < 160 {
+            return false
+        }
+        return true
+    }
+
+    private var displayOutput: String? {
+        guard let out = step.output?.trimmingCharacters(in: .whitespacesAndNewlines), !out.isEmpty else {
+            return nil
+        }
+        if step.diff != nil { return nil }
+        return String(out.prefix(4000))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -798,11 +867,13 @@ private struct CodeToolRowView: View {
                         .padding(.vertical, 2.5)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(verbColors.bg))
 
-                    Text(step.summary)
-                        .font(.system(size: 11.2, design: .monospaced))
-                        .foregroundStyle(OrbitCodePalette.text2(scheme))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    if let summary = headerSummary {
+                        Text(summary)
+                            .font(.system(size: 11.2, design: .monospaced))
+                            .foregroundStyle(OrbitCodePalette.text2(scheme))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
 
                     Spacer(minLength: 6)
 
@@ -823,41 +894,57 @@ private struct CodeToolRowView: View {
                         .foregroundStyle(OrbitCodePalette.text4(scheme))
                 }
                 .padding(.horizontal, 11)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8.5)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            if expanded {
+            if expanded && (showArgsBlock || displayOutput != nil) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if let args = step.args, !args.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                    if showArgsBlock, let args = step.args {
+                        ScrollView(.vertical, showsIndicators: true) {
                             Text(args)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(.system(size: 10.8, design: .monospaced))
                                 .foregroundStyle(OrbitCodePalette.text2(scheme))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
+                        .frame(maxHeight: 140)
                         .padding(9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
                     }
-                    if let out = step.output, !out.isEmpty, step.diff == nil {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            Text(String(out.prefix(2400)))
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(step.isError ? OrbitCodePalette.redText : OrbitCodePalette.text2(scheme))
-                                .textSelection(.enabled)
+                    if let out = displayOutput {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            ScrollView(.vertical, showsIndicators: true) {
+                                Text(out)
+                                    .font(.system(size: 10.8, design: .monospaced))
+                                    .foregroundStyle(step.isError ? OrbitCodePalette.redText : OrbitCodePalette.text2(scheme))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(maxHeight: 240)
+                            Button {
+                                UIPasteboard.general.string = out
+                                copied = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+                            } label: {
+                                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(OrbitCodePalette.text3(scheme))
+                            }
+                            .buttonStyle(.plain)
                         }
                         .padding(9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrbitCodePalette.cmdBg(scheme)))
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                .padding(.bottom, 9)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(OrbitCodePalette.elev1(scheme)))
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(OrbitCodePalette.elev1(scheme)))
     }
 
     private var verbColors: (fg: Color, bg: Color) {

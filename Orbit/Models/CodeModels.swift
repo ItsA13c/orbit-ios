@@ -918,8 +918,65 @@ enum CodeHistoryNormalizer {
             ?? []
 
         var items: [CodeTranscriptItem] = []
+        var toolIndexById: [String: Int] = [:]
+        var seenIds = Set<String>()
         for (idx, raw) in rawList.enumerated() {
-            items.append(contentsOf: normalizeItem(raw, index: idx))
+            for parsed in normalizeItem(raw, index: idx) {
+                switch parsed {
+                case .tool(let step):
+                    if let existingIdx = toolIndexById[step.id],
+                       case .tool(var existing) = items[existingIdx] {
+                        // Merge toolResult into its matching toolCall without creating duplicate IDs.
+                        existing.running = false
+                        if let output = step.output, !output.isEmpty { existing.output = output }
+                        if let diff = step.diff, !diff.isEmpty { existing.diff = diff }
+                        if let dur = step.durationMs { existing.durationMs = dur }
+                        if step.isError { existing.isError = true }
+                        if let args = step.args, !args.isEmpty, (existing.args?.isEmpty ?? true) {
+                            existing.args = args
+                        }
+                        if existing.summary.isEmpty || existing.summary == existing.name {
+                            if !step.summary.isEmpty && step.summary != step.name {
+                                existing.summary = step.summary
+                            }
+                        }
+                        items[existingIdx] = .tool(existing)
+                    } else {
+                        var uniqueStep = step
+                        if seenIds.contains(uniqueStep.id) {
+                            uniqueStep = CodeToolStep(
+                                id: "\(uniqueStep.id)_\(idx)",
+                                name: uniqueStep.name,
+                                summary: uniqueStep.summary,
+                                args: uniqueStep.args,
+                                output: uniqueStep.output,
+                                diff: uniqueStep.diff,
+                                durationMs: uniqueStep.durationMs,
+                                isError: uniqueStep.isError,
+                                running: uniqueStep.running,
+                                ts: uniqueStep.ts
+                            )
+                        }
+                        seenIds.insert(uniqueStep.id)
+                        toolIndexById[uniqueStep.id] = items.count
+                        items.append(.tool(uniqueStep))
+                    }
+                case .assistant(_, let text, let reasoning, _, _):
+                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                       (reasoning?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                        continue
+                    }
+                    if !seenIds.contains(parsed.id) {
+                        seenIds.insert(parsed.id)
+                        items.append(parsed)
+                    }
+                default:
+                    if !seenIds.contains(parsed.id) {
+                        seenIds.insert(parsed.id)
+                        items.append(parsed)
+                    }
+                }
+            }
         }
 
         var pendingUi: [CodeUiRequest] = []
