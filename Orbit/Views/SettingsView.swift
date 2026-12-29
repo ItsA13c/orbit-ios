@@ -213,7 +213,7 @@ struct SettingsView: View {
                     }
                     .orbitCard(cornerRadius: 16)
 
-                    Text("Orbit · v0.3.1")
+                    Text("Orbit · v0.3.1.1")
                         .font(.system(size: 12))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                         .frame(maxWidth: .infinity)
