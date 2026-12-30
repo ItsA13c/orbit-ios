@@ -636,7 +636,7 @@ final class AppStore: ObservableObject {
                     sortConversations()
                 }
                 if currentConversation?.id == id {
-                    currentConversation?.archived = previous.archived
+                    currentConversation?.archived = previous.isArchived
                     currentConversation?.pinned = previous.isPinned
                 }
                 errorBanner = error.localizedDescription
