@@ -280,12 +280,19 @@ struct AssistantTurnView: View {
         VStack(alignment: .leading, spacing: 10) {
             if hasInterleavedBlocks {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(segments) { seg in
+                    ForEach(Array(segments.enumerated()), id: \.element.id) { idx, seg in
                         switch seg {
                         case .disclosure(_, let reasoning, let toolCalls):
+                            let isActiveThinking =
+                                turn.isStreaming
+                                && !hasVisibleText
+                                && !anyToolRunning
+                                && toolCalls.isEmpty
+                                && idx == segments.count - 1
                             ActivityDisclosureView(
                                 reasoning: reasoning.isEmpty ? nil : reasoning,
-                                toolCalls: toolCalls
+                                toolCalls: toolCalls,
+                                isThinking: isActiveThinking
                             )
                         case .text(_, let text):
                             OrbitMarkdownView(text: text)
@@ -297,7 +304,8 @@ struct AssistantTurnView: View {
                 if hasActivity {
                     ActivityDisclosureView(
                         reasoning: turn.reasoning,
-                        toolCalls: turn.toolCalls
+                        toolCalls: turn.toolCalls,
+                        isThinking: turn.isStreaming && !hasVisibleText && !anyToolRunning && allToolCalls.isEmpty
                     )
                 }
 
@@ -307,10 +315,10 @@ struct AssistantTurnView: View {
                 }
             }
 
-            if !hasVisibleText && turn.isStreaming && !anyToolRunning {
+            if !hasActivity && !hasVisibleText && turn.isStreaming && !anyToolRunning {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(hasReasoning ? "Thinking…" : "Responding…")
+                    Text("Responding…")
                         .font(.system(size: 13))
                         .foregroundStyle(OrbitColors.tertiaryText(scheme))
                 }
@@ -445,6 +453,7 @@ private struct ActivityDisclosureView: View {
     @Environment(\.colorScheme) private var scheme
     let reasoning: String?
     let toolCalls: [HubToolCall]
+    var isThinking: Bool = false
 
     @State private var expanded = false
 
@@ -463,7 +472,7 @@ private struct ActivityDisclosureView: View {
                     withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 7) {
-                        if anyToolRunning {
+                        if anyToolRunning || isThinking {
                             ProgressView()
                                 .controlSize(.mini)
                                 .tint(OrbitColors.secondaryText(scheme))
@@ -533,6 +542,9 @@ private struct ActivityDisclosureView: View {
             let serverPart = servers.first.map { "Used \($0)" } ?? "Used tools"
             let actionPart = actions.prefix(2).joined(separator: ", ")
             return actionPart.isEmpty ? serverPart : "\(serverPart), \(actionPart)"
+        }
+        if isThinking {
+            return "Thinking…"
         }
         return "Thought process"
     }

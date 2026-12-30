@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Tonal OLED-dark palette matching `orbit-code-m2-mockup.html` strictly:
 /// pure `#000000` background, zero borders, zero glow, soft `#ededf0` primary buttons.
@@ -57,18 +58,34 @@ enum OrbitCodePalette {
 
     static let green = Color(red: 0.204, green: 0.827, blue: 0.600)       // #34d399
     static let greenSoft = Color(red: 0.204, green: 0.827, blue: 0.600).opacity(0.11)
-    static let greenText = Color(red: 0.455, green: 0.902, blue: 0.737)   // #74e6bc
+    static let greenText = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.455, green: 0.902, blue: 0.737, alpha: 1)    // #74e6bc
+            : UIColor(red: 0.016, green: 0.471, blue: 0.341, alpha: 1)    // #047857
+    })
 
     static let red = Color(red: 0.973, green: 0.443, blue: 0.443)         // #f87171
     static let redSoft = Color(red: 0.973, green: 0.443, blue: 0.443).opacity(0.11)
-    static let redText = Color(red: 0.988, green: 0.647, blue: 0.647)     // #fca5a5
+    static let redText = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.988, green: 0.647, blue: 0.647, alpha: 1)    // #fca5a5
+            : UIColor(red: 0.725, green: 0.110, blue: 0.110, alpha: 1)    // #b91c1c
+    })
 
     static let amber = Color(red: 0.961, green: 0.725, blue: 0.259)       // #f5b942
     static let amberSoft = Color(red: 0.961, green: 0.725, blue: 0.259).opacity(0.12)
-    static let amberText = Color(red: 0.969, green: 0.804, blue: 0.463)   // #f7cd76
+    static let amberText = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.969, green: 0.804, blue: 0.463, alpha: 1)    // #f7cd76
+            : UIColor(red: 0.573, green: 0.251, blue: 0.055, alpha: 1)    // #92400e
+    })
 
     static let blueSoft = Color(red: 0.576, green: 0.773, blue: 0.992).opacity(0.12)
-    static let blueText = Color(red: 0.616, green: 0.773, blue: 0.973)    // #9dc5f8
+    static let blueText = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.616, green: 0.773, blue: 0.973, alpha: 1)    // #9dc5f8
+            : UIColor(red: 0.114, green: 0.306, blue: 0.847, alpha: 1)    // #1d4ed8
+    })
 
     static func cmdBg(_ scheme: ColorScheme) -> Color {
         scheme == .dark
@@ -85,6 +102,7 @@ enum OrbitCodePalette {
 
 /// Strictly flat status dot with ZERO glow or shadow.
 struct CodeStatusDot: View {
+    @Environment(\.colorScheme) private var scheme
     enum Style { case online, offline, amber }
     let style: Style
     var size: CGFloat = 7
@@ -98,7 +116,7 @@ struct CodeStatusDot: View {
     private var fillColor: Color {
         switch style {
         case .online: return OrbitCodePalette.green
-        case .offline: return Color(red: 0.929, green: 0.929, blue: 0.941).opacity(0.28)
+        case .offline: return OrbitCodePalette.text4(scheme)
         case .amber: return OrbitCodePalette.amber
         }
     }

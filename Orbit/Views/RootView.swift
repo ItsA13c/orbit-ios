@@ -19,6 +19,9 @@ struct RootView: View {
     @State private var isUploadingImage = false
     @State private var showScrollToBottom = false
     @State private var autoFollow = true
+    @State private var isUserDragging = false
+    @State private var bottomOffsetMaxY: CGFloat? = nil
+    @State private var lastAutoScrollAt: TimeInterval = 0
     @State private var bottomDockHeight: CGFloat = 108
     @GestureState private var drawerDrag: DrawerDragState = .idle
     @FocusState private var composerFocused: Bool
@@ -277,7 +280,10 @@ struct RootView: View {
             }
         }
         .onChange(of: speech.errorMessage) { _, msg in
-            if let msg { store.errorBanner = msg }
+            if let msg {
+                store.errorBanner = msg
+                speech.errorMessage = nil
+            }
         }
     }
 
@@ -445,7 +451,7 @@ struct RootView: View {
                 ScrollViewReader { proxy in
                     ZStack(alignment: .bottom) {
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 18) {
+                            VStack(alignment: .leading, spacing: 18) {
                                 Color.clear.frame(height: 54)
                                 ForEach(items) { item in
                                     switch item {
@@ -478,41 +484,64 @@ struct RootView: View {
                         .scrollDismissesKeyboard(.interactively)
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 6)
-                                .onChanged { _ in
-                                    if autoFollow { autoFollow = false }
+                                .onChanged { value in
+                                    isUserDragging = true
+                                    if value.translation.height > 4 && autoFollow {
+                                        autoFollow = false
+                                    }
+                                }
+                                .onEnded { _ in
+                                    isUserDragging = false
                                 }
                         )
                         .onPreferenceChange(BottomOffsetKey.self) { maxY in
+                            bottomOffsetMaxY = maxY
+                            guard let maxY else {
+                                if !autoFollow { showScrollToBottom = true }
+                                return
+                            }
                             let dist = maxY - outerGeo.size.height
-                            let near = dist < 120
-                            showScrollToBottom = !near
-                            if near && !autoFollow {
+                            let overflowing = dist > 2
+                            let nearBottom = dist <= 40
+                            showScrollToBottom = dist > 120
+                            if !isUserDragging && !autoFollow && nearBottom && dist >= -24 {
                                 autoFollow = true
+                            } else if !overflowing && !autoFollow && !isUserDragging {
+                                showScrollToBottom = false
                             }
                         }
                         .onAppear {
                             autoFollow = true
                             showScrollToBottom = false
                             DispatchQueue.main.async {
-                                proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                                if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                    scrollToBottomNoAnim(proxy)
+                                }
                             }
                         }
                         .onChange(of: streamingScrollKey(conv.messages.last)) { _, _ in
-                            if store.isStreaming && autoFollow {
-                                proxy.scrollTo("orbit-bottom", anchor: .bottom)
-                            }
+                            guard store.isStreaming && autoFollow && !isUserDragging else { return }
+                            guard let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 else { return }
+                            let now = Date().timeIntervalSinceReferenceDate
+                            guard now - lastAutoScrollAt >= 0.12 else { return }
+                            lastAutoScrollAt = now
+                            scrollToBottomNoAnim(proxy)
                         }
                         .onChange(of: conv.id) { _, _ in
                             autoFollow = true
                             showScrollToBottom = false
+                            lastAutoScrollAt = 0
                             DispatchQueue.main.async {
-                                proxy.scrollTo("orbit-bottom", anchor: .bottom)
+                                if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                    scrollToBottomNoAnim(proxy)
+                                }
                             }
                         }
 
                         if showScrollToBottom {
                             Button {
                                 autoFollow = true
+                                isUserDragging = false
                                 showScrollToBottom = false
                                 withAnimation(.easeOut(duration: 0.22)) {
                                     proxy.scrollTo("orbit-bottom", anchor: .bottom)
@@ -559,7 +588,7 @@ struct RootView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.bottom, 100)
+            .padding(.bottom, max(100, bottomDockHeight + 16))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { composerFocused = false }
@@ -572,7 +601,7 @@ struct RootView: View {
         VStack(spacing: 9) {
             Spacer()
 
-            if store.currentConversation == nil {
+            if store.currentConversation == nil && inputText.isEmpty && pendingAttachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         suggestionChip("Write professionally")
@@ -720,6 +749,14 @@ struct RootView: View {
         }
     }
 
+    private func scrollToBottomNoAnim(_ proxy: ScrollViewProxy) {
+        var txn = Transaction()
+        txn.disablesAnimations = true
+        withTransaction(txn) {
+            proxy.scrollTo("orbit-bottom", anchor: .bottom)
+        }
+    }
+
     private func streamingScrollKey(_ msg: ChatMessage?) -> String {
         guard let msg else { return "" }
         let blocksCount = msg.blocks?.count ?? 0
@@ -859,9 +896,11 @@ struct RootView: View {
 }
 
 private struct BottomOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+    static var defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() {
+            value = next
+        }
     }
 }
 

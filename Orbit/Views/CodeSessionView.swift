@@ -12,6 +12,9 @@ struct CodeSessionView: View {
     @State private var showModelPickerSheet = false
     @State private var didScrollInitial = false
     @State private var autoFollow = true
+    @State private var isUserDragging = false
+    @State private var bottomOffsetMaxY: CGFloat? = nil
+    @State private var lastAutoScrollAt: TimeInterval = 0
     @State private var showScrollToBottom = false
     @FocusState private var composerFocused: Bool
 
@@ -109,16 +112,30 @@ struct CodeSessionView: View {
                         .scrollDismissesKeyboard(.interactively)
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 6)
-                                .onChanged { _ in
-                                    if autoFollow { autoFollow = false }
+                                .onChanged { value in
+                                    isUserDragging = true
+                                    if value.translation.height > 4 && autoFollow {
+                                        autoFollow = false
+                                    }
+                                }
+                                .onEnded { _ in
+                                    isUserDragging = false
                                 }
                         )
                         .onPreferenceChange(CodeBottomOffsetKey.self) { maxY in
+                            bottomOffsetMaxY = maxY
+                            guard let maxY else {
+                                if !autoFollow { showScrollToBottom = true }
+                                return
+                            }
                             let dist = maxY - outerGeo.size.height
-                            let near = dist < 120
-                            showScrollToBottom = !near
-                            if near && !autoFollow {
+                            let overflowing = dist > 2
+                            let nearBottom = dist <= 40
+                            showScrollToBottom = dist > 120
+                            if !isUserDragging && !autoFollow && nearBottom && dist >= -24 {
                                 autoFollow = true
+                            } else if !overflowing && !autoFollow && !isUserDragging {
+                                showScrollToBottom = false
                             }
                         }
                         .onAppear {
@@ -127,7 +144,9 @@ struct CodeSessionView: View {
                                 autoFollow = true
                                 showScrollToBottom = false
                                 DispatchQueue.main.async {
-                                    proxy.scrollTo("code-bottom", anchor: .bottom)
+                                    if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                        scrollCodeToBottomNoAnim(proxy)
+                                    }
                                 }
                             }
                         }
@@ -135,6 +154,7 @@ struct CodeSessionView: View {
                             didScrollInitial = false
                             autoFollow = true
                             showScrollToBottom = false
+                            lastAutoScrollAt = 0
                         }
                         .onChange(of: code.transcript.count) { _, newCount in
                             if newCount > 0 && !didScrollInitial {
@@ -142,16 +162,22 @@ struct CodeSessionView: View {
                                 autoFollow = true
                                 showScrollToBottom = false
                                 DispatchQueue.main.async {
-                                    proxy.scrollTo("code-bottom", anchor: .bottom)
+                                    if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                        scrollCodeToBottomNoAnim(proxy)
+                                    }
                                 }
-                            } else if autoFollow && (code.isStreaming || newCount > 0) {
-                                proxy.scrollTo("code-bottom", anchor: .bottom)
+                            } else if autoFollow && !isUserDragging && (code.isStreaming || newCount > 0) {
+                                guard let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 else { return }
+                                scrollCodeToBottomNoAnim(proxy)
                             }
                         }
                         .onChange(of: lastTranscriptSignature) { _, _ in
-                            if code.isStreaming && autoFollow {
-                                proxy.scrollTo("code-bottom", anchor: .bottom)
-                            }
+                            guard code.isStreaming && autoFollow && !isUserDragging else { return }
+                            guard let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 else { return }
+                            let now = Date().timeIntervalSinceReferenceDate
+                            guard now - lastAutoScrollAt >= 0.12 else { return }
+                            lastAutoScrollAt = now
+                            scrollCodeToBottomNoAnim(proxy)
                         }
 
                         // Edge scrims sit ABOVE the scrolling transcript and BELOW the floating bottom dock & top bar.
@@ -1086,9 +1112,19 @@ private struct CodeInlineDiffPreviewCard: View {
     }
 }
 
+private func scrollCodeToBottomNoAnim(_ proxy: ScrollViewProxy) {
+    var txn = Transaction()
+    txn.disablesAnimations = true
+    withTransaction(txn) {
+        proxy.scrollTo("code-bottom", anchor: .bottom)
+    }
+}
+
 private struct CodeBottomOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+    static var defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() {
+            value = next
+        }
     }
 }

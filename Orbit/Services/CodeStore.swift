@@ -36,6 +36,7 @@ final class CodeStore: ObservableObject {
 
     // Background polling & SSE
     private var pollTask: Task<Void, Never>?
+    private var loadSessionTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
     private var lastSeq: Int = 0
     private var appIsActive = true
@@ -108,6 +109,10 @@ final class CodeStore: ObservableObject {
 
     func reset() {
         stopPolling()
+        loadSessionTask?.cancel()
+        loadSessionTask = nil
+        toastTask?.cancel()
+        toastTask = nil
         disconnectStream()
         runners = []
         sessions = []
@@ -118,9 +123,13 @@ final class CodeStore: ObservableObject {
         submittingRequestId = nil
         approvalMode = .auto
         activeModel = nil
+        isLoadingRunners = false
+        isLoadingSessions = false
+        isLoadingSession = false
         isStreaming = false
         streamOnline = false
         errorMessage = nil
+        statusToast = nil
         activeDiffSheet = nil
         showNewSessionSheet = false
         lastSeq = 0
@@ -238,6 +247,8 @@ final class CodeStore: ObservableObject {
             return
         }
 
+        loadSessionTask?.cancel()
+        loadSessionTask = nil
         disconnectStream()
         lastSeq = 0
         isStreaming = false
@@ -245,34 +256,43 @@ final class CodeStore: ObservableObject {
         transcript = []
         pendingUiRequests = []
 
-        Task {
+        loadSessionTask = Task { [weak self] in
+            guard let self else { return }
             do {
-                let detail = try await hub.fetchCodeSessionDetail(runnerId: runnerId, sessionId: sessionId)
-                guard selectedSessionId == sessionId else { return }
-                transcript = detail.transcript
-                pendingUiRequests = detail.pendingUiRequests
-                approvalMode = detail.approvalMode
-                activeModel = detail.model ?? selectedSession?.model
-                lastSeq = detail.lastSeq
-                streamOnline = detail.online
-                isLoadingSession = false
-                connectStream(runnerId: runnerId, sessionId: sessionId)
+                let detail = try await self.hub.fetchCodeSessionDetail(runnerId: runnerId, sessionId: sessionId)
+                guard !Task.isCancelled, self.selectedSessionId == sessionId else { return }
+                self.transcript = detail.transcript
+                self.pendingUiRequests = detail.pendingUiRequests
+                self.approvalMode = detail.approvalMode
+                self.activeModel = detail.model ?? self.selectedSession?.model
+                self.lastSeq = detail.lastSeq
+                self.streamOnline = detail.online
+                self.isLoadingSession = false
+                self.connectStream(runnerId: runnerId, sessionId: sessionId)
+            } catch is CancellationError {
+                if self.selectedSessionId == sessionId {
+                    self.isLoadingSession = false
+                }
             } catch HubError.unauthorized {
-                isLoadingSession = false
-                onUnauthorized?()
+                guard !Task.isCancelled, self.selectedSessionId == sessionId else { return }
+                self.isLoadingSession = false
+                self.onUnauthorized?()
             } catch {
-                guard selectedSessionId == sessionId else { return }
-                isLoadingSession = false
-                errorMessage = error.localizedDescription
+                guard !Task.isCancelled, self.selectedSessionId == sessionId else { return }
+                self.isLoadingSession = false
+                self.errorMessage = error.localizedDescription
                 // Still attempt SSE stream in case history fetch timed out transiently
-                connectStream(runnerId: runnerId, sessionId: sessionId)
+                self.connectStream(runnerId: runnerId, sessionId: sessionId)
             }
         }
     }
 
     func closeSession() {
+        loadSessionTask?.cancel()
+        loadSessionTask = nil
         disconnectStream()
         selectedSessionId = nil
+        isLoadingSession = false
         isStreaming = false
         errorMessage = nil
     }
@@ -414,6 +434,7 @@ final class CodeStore: ObservableObject {
                 value: value,
                 cancelled: cancelled
             )
+            guard selectedRunnerId == rid, selectedSessionId == sid else { return }
             // Optimistically mark resolved; SSE `ui.resolved` will also arrive idempotently.
             let res = CodeUiResolution(
                 confirmed: confirmed,
@@ -424,10 +445,12 @@ final class CodeStore: ObservableObject {
             )
             markUiResolved(requestId: request.requestId, resolution: res, fallbackTitle: request.payload.displayTitle, fallbackCommand: request.payload.command)
         } catch HubError.conflict {
+            guard selectedRunnerId == rid, selectedSessionId == sid else { return }
             // Already resolved elsewhere (e.g., desktop/web) — dismiss cleanly.
             pendingUiRequests.removeAll { $0.requestId == request.requestId }
             showToast("Already resolved on another device")
         } catch HubError.httpError(let code, _) where code == 404 {
+            guard selectedRunnerId == rid, selectedSessionId == sid else { return }
             // Request was pruned or expired on Hub/runner — dismiss cleanly.
             pendingUiRequests.removeAll { $0.requestId == request.requestId }
             showToast("Request expired or already resolved")
@@ -538,7 +561,9 @@ final class CodeStore: ObservableObject {
                 } catch is CancellationError {
                     break
                 } catch HubError.unauthorized {
-                    self.onUnauthorized?()
+                    if !Task.isCancelled {
+                        self.onUnauthorized?()
+                    }
                     break
                 } catch {
                     self.streamOnline = false
@@ -766,7 +791,14 @@ final class CodeStore: ObservableObject {
                 running: true,
                 ts: ts
             )
-            transcript.append(.tool(step))
+            if let existingIdx = transcript.firstIndex(where: {
+                if case .tool(let t) = $0 { return t.id == tcId }
+                return false
+            }) {
+                transcript[existingIdx] = .tool(step)
+            } else {
+                transcript.append(.tool(step))
+            }
 
         case "tool_execution_end":
             flushPendingDeltas()

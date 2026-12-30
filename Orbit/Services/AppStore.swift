@@ -420,11 +420,13 @@ final class AppStore: ObservableObject {
     }
 
     func updateGlobalSystemPrompt(_ prompt: String) async {
+        let previous = globalSystemPrompt
         globalSystemPrompt = prompt
         guard isAuthenticated, !isDemoMode else { return }
         do {
             try await hub.updateSettings(globalSystemPrompt: prompt)
         } catch {
+            globalSystemPrompt = previous
             errorBanner = error.localizedDescription
         }
     }
@@ -848,7 +850,9 @@ final class AppStore: ObservableObject {
         await reloadCurrentConversation()
         guard currentConversation?.id == convId else { return }
         isStreaming = true
-        subscribeToStream(conversationId: convId)
+        if streamTask == nil || streamingConversationId != convId {
+            subscribeToStream(conversationId: convId)
+        }
     }
 
     func regenerateLast() {
@@ -869,7 +873,9 @@ final class AppStore: ObservableObject {
                 await reloadCurrentConversation()
                 guard currentConversation?.id == convId else { return }
                 isStreaming = true
-                subscribeToStream(conversationId: convId)
+                if streamTask == nil || streamingConversationId != convId {
+                    subscribeToStream(conversationId: convId)
+                }
             } catch HubError.conflict {
                 if currentConversation?.id == convId {
                     await reloadCurrentConversation()
@@ -943,6 +949,7 @@ final class AppStore: ObservableObject {
                 // Local disconnect only (e.g. backgrounding or switching chat).
                 // Do NOT call /stop on the server.
             } catch HubError.unauthorized {
+                guard !Task.isCancelled, self.streamingConversationId == conversationId, self.isAuthenticated else { return }
                 self.performLocalSignOut(message: "Session expired. Please sign in again.")
             } catch {
                 if !Task.isCancelled && self.streamingConversationId == conversationId {
@@ -1156,8 +1163,10 @@ final class AppStore: ObservableObject {
     }
 
     private func reloadAfterStreamEnd(conversationId: String) async {
-        streamTask = nil
-        streamingConversationId = nil
+        if streamingConversationId == conversationId {
+            streamTask = nil
+            streamingConversationId = nil
+        }
         if currentConversation?.id == conversationId {
             await reloadCurrentConversation()
         }

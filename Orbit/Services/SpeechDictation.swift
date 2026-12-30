@@ -31,6 +31,10 @@ final class SpeechDictation: ObservableObject {
 
     private func start(onText: @escaping (String) -> Void) {
         stop()
+        guard let recognizer, recognizer.isAvailable else {
+            errorMessage = "Speech recognition is currently unavailable."
+            return
+        }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         self.request = req
@@ -42,6 +46,11 @@ final class SpeechDictation: ObservableObject {
 
             let input = audioEngine.inputNode
             let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                errorMessage = "Microphone input is unavailable."
+                stop()
+                return
+            }
             input.removeTap(onBus: 0)
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                 req.append(buffer)
@@ -50,13 +59,19 @@ final class SpeechDictation: ObservableObject {
             try audioEngine.start()
             isRecording = true
 
-            task = recognizer?.recognitionTask(with: req) { [weak self] result, err in
+            task = recognizer.recognitionTask(with: req) { [weak self] result, err in
                 if let result {
                     let text = result.bestTranscription.formattedString
-                    Task { @MainActor in onText(text) }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.request === req else { return }
+                        onText(text)
+                    }
                 }
                 if err != nil || (result?.isFinal ?? false) {
-                    Task { @MainActor in self?.stop() }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.request === req else { return }
+                        self.stop()
+                    }
                 }
             }
         } catch {
@@ -66,12 +81,18 @@ final class SpeechDictation: ObservableObject {
     }
 
     func stop() {
+        let hadSession = isRecording || request != nil || task != nil
         audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        if hadSession {
+            audioEngine.inputNode.removeTap(onBus: 0)
+        }
         request?.endAudio()
         task?.cancel()
         request = nil
         task = nil
         isRecording = false
+        if hadSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 }
