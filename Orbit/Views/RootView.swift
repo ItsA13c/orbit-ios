@@ -601,7 +601,7 @@ struct RootView: View {
         VStack(spacing: 9) {
             Spacer()
 
-            if store.currentConversation == nil && inputText.isEmpty && pendingAttachments.isEmpty {
+            if store.currentConversation == nil && inputText.isEmpty && pendingAttachments.isEmpty && store.pendingQuotes.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         suggestionChip("Write professionally")
@@ -642,12 +642,45 @@ struct RootView: View {
                     }
                 }
 
+                if !store.pendingQuotes.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(store.pendingQuotes.enumerated()), id: \.offset) { idx, quote in
+                            HStack(alignment: .top, spacing: 8) {
+                                RoundedRectangle(cornerRadius: 1)
+                                    .fill(OrbitColors.secondaryText(scheme).opacity(0.55))
+                                    .frame(width: 2)
+                                Text(quote)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(OrbitColors.secondaryText(scheme))
+                                    .lineLimit(3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Button {
+                                    store.removePendingQuote(at: idx)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                        .padding(4)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+
                 TextField("Ask Orbit anything", text: $inputText, axis: .vertical)
                     .lineLimit(1...10)
                     .font(.system(size: 15.5))
                     .foregroundStyle(OrbitColors.primaryText(scheme))
                     .focused($composerFocused)
                     .submitLabel(.return)
+                    .onChange(of: store.pendingQuotes.count) { oldCount, newCount in
+                        if newCount > oldCount {
+                            composerFocused = true
+                        }
+                    }
 
                 HStack {
                     HStack(spacing: 8) {
@@ -856,16 +889,25 @@ struct RootView: View {
     }
 
     private func send() {
-        let text = inputText
+        let quotes = store.pendingQuotes
+        let rawText = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let atts = store.selectedModelAllowsImages ? pendingAttachments : []
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !atts.isEmpty else { return }
+        guard !rawText.isEmpty || !atts.isEmpty || !quotes.isEmpty else { return }
+        let formatted: String = {
+            var blocks = quotes.map { q in
+                q.components(separatedBy: .newlines).map { "> \($0)" }.joined(separator: "\n")
+            }
+            if !rawText.isEmpty { blocks.append(rawText) }
+            return blocks.joined(separator: "\n\n")
+        }()
         speech.stop()
         inputText = ""
+        store.pendingQuotes.removeAll()
         pendingAttachments.removeAll()
         composerFocused = false
         autoFollow = true
         showScrollToBottom = false
-        store.sendMessage(text: text, attachments: atts)
+        store.sendMessage(text: formatted, attachments: atts)
     }
 
     @ViewBuilder

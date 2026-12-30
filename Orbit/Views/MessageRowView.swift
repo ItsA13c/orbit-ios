@@ -175,7 +175,8 @@ struct MessageRowView: View {
                 font: .systemFont(ofSize: 15, weight: .regular),
                 color: UIColor(OrbitColors.primaryText(scheme)),
                 lineSpacing: 1.5,
-                hugWidth: true
+                hugWidth: true,
+                onQuote: { store.addPendingQuote($0) }
             )
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -200,7 +201,8 @@ struct MessageRowView: View {
                         font: .systemFont(ofSize: 15, weight: .regular),
                         color: UIColor(OrbitColors.primaryText(scheme)),
                         lineSpacing: 1.5,
-                        hugWidth: true
+                        hugWidth: true,
+                        onQuote: { store.addPendingQuote($0) }
                     )
                 }
             }
@@ -291,7 +293,7 @@ struct AssistantTurnView: View {
                                 isThinking: isActiveThinking
                             )
                         case .text(_, let text):
-                            OrbitMarkdownView(text: text)
+                            OrbitMarkdownView(text: text, onQuote: { store.addPendingQuote($0) })
                         }
                     }
                 }
@@ -305,7 +307,7 @@ struct AssistantTurnView: View {
                 }
 
                 if !turn.content.isEmpty {
-                    OrbitMarkdownView(text: turn.content)
+                    OrbitMarkdownView(text: turn.content, onQuote: { store.addPendingQuote($0) })
                 }
             }
 

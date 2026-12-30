@@ -58,6 +58,7 @@ final class AppStore: ObservableObject {
     @Published var isStreaming = false
     @Published var isLoadingConversation = false
     @Published var isSending = false
+    @Published var pendingQuotes: [String] = []
     @Published var errorBanner: String?
     @Published var infoBanner: String?
     @Published var searchError: String? = nil
@@ -466,6 +467,19 @@ final class AppStore: ObservableObject {
 
     // MARK: - Conversations
 
+    func addPendingQuote(_ snippet: String) {
+        let trimmed = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !pendingQuotes.contains(trimmed) {
+            pendingQuotes.append(trimmed)
+        }
+    }
+
+    func removePendingQuote(at index: Int) {
+        guard pendingQuotes.indices.contains(index) else { return }
+        pendingQuotes.remove(at: index)
+    }
+
     func startNewChat() {
         selectionToken = UUID()
         loadConversationTask?.cancel()
@@ -474,6 +488,7 @@ final class AppStore: ObservableObject {
         disconnectStreamLocally()
         rootMode = .chat
         currentConversation = nil
+        pendingQuotes.removeAll()
         errorBanner = nil
         isStreaming = false
     }
@@ -485,6 +500,7 @@ final class AppStore: ObservableObject {
         loadConversationTask = nil
         disconnectStreamLocally()
         rootMode = .chat
+        pendingQuotes.removeAll()
         errorBanner = nil
         if isDemoMode {
             isLoadingConversation = false

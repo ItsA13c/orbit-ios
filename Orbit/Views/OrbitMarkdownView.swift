@@ -33,6 +33,7 @@ struct OrbitMarkdownView: View {
     @Environment(\.colorScheme) private var scheme
     let text: String
     var muted: Bool = false
+    var onQuote: ((String) -> Void)? = nil
 
     @State private var toggledChecks: Set<String> = []
     @State private var copiedBlockId: String?
@@ -44,6 +45,7 @@ struct OrbitMarkdownView: View {
                 renderBlock(block, index: offset)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -121,7 +123,8 @@ struct OrbitMarkdownView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     SelectableTextView(
                         attributedText: highlightCodeNS(code, language: lang, scheme: scheme),
-                        hugWidth: true
+                        hugWidth: true,
+                        onQuote: onQuote
                     )
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -141,9 +144,14 @@ struct OrbitMarkdownView: View {
                 Text(indent > 0 ? "◦" : "•")
                     .font(.system(size: indent > 0 ? 15 : 14, weight: .semibold))
                     .foregroundStyle(OrbitColors.secondaryText(scheme))
-                inlineText(t, size: muted ? 13 : 15, weight: .regular)
+                    .frame(width: 12, alignment: .center)
+                    .fixedSize()
+                inlineText(t, size: muted ? 13 : 15, weight: .regular, lineSpacing: 2.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
             }
-            .padding(.leading, CGFloat(indent) * 16 + 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, CGFloat(indent) * 16 + 2)
 
         case .numbered(let indent, let num, let t):
             HStack(alignment: .top, spacing: 7) {
@@ -151,9 +159,13 @@ struct OrbitMarkdownView: View {
                     .font(.system(size: muted ? 13 : 14.5, weight: .medium))
                     .foregroundStyle(OrbitColors.secondaryText(scheme))
                     .monospacedDigit()
-                inlineText(t, size: muted ? 13 : 15, weight: .regular)
+                    .fixedSize()
+                inlineText(t, size: muted ? 13 : 15, weight: .regular, lineSpacing: 2.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
             }
-            .padding(.leading, CGFloat(indent) * 16 + 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, CGFloat(indent) * 16 + 2)
 
         case .checkbox(let checked, let t):
             let key = "\(index):\(t)"
@@ -179,8 +191,12 @@ struct OrbitMarkdownView: View {
                     .padding(.top, 1)
                 }
                 .buttonStyle(.plain)
-                inlineText(t, size: 15, weight: .regular)
+                .fixedSize()
+                inlineText(t, size: 15, weight: .regular, lineSpacing: 2.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 2)
 
         case .table(let headers, let alignments, let rows):
@@ -276,7 +292,8 @@ struct OrbitMarkdownView: View {
                 lineSpacing: lineSpacing,
                 alignment: alignment
             ),
-            hugWidth: hugWidth
+            hugWidth: hugWidth,
+            onQuote: onQuote
         )
     }
 

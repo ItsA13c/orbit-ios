@@ -13,15 +13,18 @@ struct SelectableTextView: UIViewRepresentable {
     let attributedText: NSAttributedString
     var hugWidth: Bool = false
     var tintColor: Color = OrbitColors.accent
+    var onQuote: ((String) -> Void)? = nil
 
     init(
         attributedText: NSAttributedString,
         hugWidth: Bool = false,
-        tintColor: Color = OrbitColors.accent
+        tintColor: Color = OrbitColors.accent,
+        onQuote: ((String) -> Void)? = nil
     ) {
         self.attributedText = attributedText
         self.hugWidth = hugWidth
         self.tintColor = tintColor
+        self.onQuote = onQuote
     }
 
     init(
@@ -31,7 +34,8 @@ struct SelectableTextView: UIViewRepresentable {
         lineSpacing: CGFloat = 0,
         alignment: NSTextAlignment = .natural,
         hugWidth: Bool = false,
-        tintColor: Color = OrbitColors.accent
+        tintColor: Color = OrbitColors.accent,
+        onQuote: ((String) -> Void)? = nil
     ) {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -46,10 +50,11 @@ struct SelectableTextView: UIViewRepresentable {
         )
         self.hugWidth = hugWidth
         self.tintColor = tintColor
+        self.onQuote = onQuote
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(onQuote: onQuote)
     }
 
     func makeUIView(context: Context) -> SelectableUITextView {
@@ -73,13 +78,16 @@ struct SelectableTextView: UIViewRepresentable {
             .underlineStyle: NSUnderlineStyle.single.rawValue
         ]
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(hugWidth ? .required : .defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.required, for: .vertical)
+        tv.delegate = context.coordinator
         tv.attributedText = attributedText
         context.coordinator.lastApplied = attributedText
         return tv
     }
 
     func updateUIView(_ uiView: SelectableUITextView, context: Context) {
+        context.coordinator.onQuote = onQuote
         let targetTint = UIColor(tintColor)
         if uiView.tintColor != targetTint {
             uiView.tintColor = targetTint
@@ -130,7 +138,7 @@ struct SelectableTextView: UIViewRepresentable {
             let size = uiView.sizeThatFits(
                 CGSize(width: maxW, height: CGFloat.greatestFiniteMagnitude)
             )
-            return CGSize(width: max(1, ceil(min(size.width, maxW))), height: max(1, ceil(size.height)))
+            return CGSize(width: maxW, height: max(1, ceil(size.height)))
         }
 
         let natural = uiView.sizeThatFits(
@@ -139,7 +147,38 @@ struct SelectableTextView: UIViewRepresentable {
         return CGSize(width: max(1, ceil(natural.width)), height: max(1, ceil(natural.height)))
     }
 
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate {
         var lastApplied: NSAttributedString?
+        var onQuote: ((String) -> Void)?
+
+        init(onQuote: ((String) -> Void)?) {
+            self.onQuote = onQuote
+        }
+
+        func textView(
+            _ textView: UITextView,
+            editMenuForTextIn range: NSRange,
+            suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            guard let onQuote, range.length > 0 else {
+                return UIMenu(children: suggestedActions)
+            }
+            let nsText = (textView.text ?? "") as NSString
+            guard range.location >= 0, range.location + range.length <= nsText.length else {
+                return UIMenu(children: suggestedActions)
+            }
+            let snippet = nsText.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !snippet.isEmpty else {
+                return UIMenu(children: suggestedActions)
+            }
+            let quoteAction = UIAction(
+                title: "Quote",
+                image: UIImage(systemName: "text.quote")
+            ) { _ in
+                onQuote(snippet)
+                textView.selectedRange = NSRange(location: 0, length: 0)
+            }
+            return UIMenu(children: [quoteAction] + suggestedActions)
+        }
     }
 }
