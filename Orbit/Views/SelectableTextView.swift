@@ -4,7 +4,23 @@ import UIKit
 /// Non-editable UITextView subclass that supports true native iOS drag-handle
 /// substring selection (Copy / Look Up / Translate / Share) and native link taps.
 final class SelectableUITextView: UITextView {
+    private static var activeSelections = Set<ObjectIdentifier>()
+    static var hasAnySelection: Bool { !activeSelections.isEmpty }
+
     override var canBecomeFirstResponder: Bool { true }
+
+    func updateSelectionTracking() {
+        let key = ObjectIdentifier(self)
+        if selectedRange.length > 0 {
+            Self.activeSelections.insert(key)
+        } else {
+            Self.activeSelections.remove(key)
+        }
+    }
+
+    deinit {
+        Self.activeSelections.remove(ObjectIdentifier(self))
+    }
 }
 
 /// SwiftUI wrapper around `SelectableUITextView` for native character- and
@@ -153,6 +169,12 @@ struct SelectableTextView: UIViewRepresentable {
 
         init(onQuote: ((String) -> Void)?) {
             self.onQuote = onQuote
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            if let stv = textView as? SelectableUITextView {
+                stv.updateSelectionTracking()
+            }
         }
 
         func textView(

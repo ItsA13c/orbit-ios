@@ -53,6 +53,7 @@ struct RootView: View {
             && !store.showSearch
             && store.activeSheet == nil
             && !(store.rootMode == .code && store.code.selectedSessionId != nil)
+            && !SelectableUITextView.hasAnySelection
     }
 
     private func drawerGesture(width: CGFloat) -> some Gesture {
@@ -60,21 +61,20 @@ struct RootView: View {
             .updating($drawerDrag) { value, state, _ in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                guard abs(dx) > abs(dy) * 1.15 else { return }
-
                 if store.showDrawer {
+                    guard abs(dx) > abs(dy) * 1.15 else { return }
                     if dx < 0 {
                         state = .closing(dx)
                     }
-                } else if canSwipeOpenDrawer && value.startLocation.x <= 34 && dx > 0 {
+                } else if canSwipeOpenDrawer && value.startLocation.x <= 14 && dx > 0 && abs(dx) > abs(dy) * 1.8 {
                     state = .opening(dx)
                 }
             }
             .onChanged { value in
                 if canSwipeOpenDrawer
-                    && value.startLocation.x <= 34
+                    && value.startLocation.x <= 14
                     && value.translation.width > 14
-                    && abs(value.translation.width) > abs(value.translation.height) * 1.15
+                    && abs(value.translation.width) > abs(value.translation.height) * 1.8
                 {
                     composerFocused = false
                 }
@@ -82,16 +82,16 @@ struct RootView: View {
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                guard abs(dx) > abs(dy) * 1.15 else { return }
                 let predicted = value.predictedEndTranslation.width
 
                 if store.showDrawer {
+                    guard abs(dx) > abs(dy) * 1.15 else { return }
                     if dx < -width * 0.28 || predicted < -width * 0.45 {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
                             store.showDrawer = false
                         }
                     }
-                } else if canSwipeOpenDrawer && value.startLocation.x <= 34 {
+                } else if canSwipeOpenDrawer && value.startLocation.x <= 14 && abs(dx) > abs(dy) * 1.8 {
                     if dx > width * 0.30 || predicted > width * 0.50 {
                         composerFocused = false
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
@@ -646,14 +646,17 @@ struct RootView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(store.pendingQuotes.enumerated()), id: \.offset) { idx, quote in
                             HStack(alignment: .top, spacing: 8) {
-                                RoundedRectangle(cornerRadius: 1)
-                                    .fill(OrbitColors.secondaryText(scheme).opacity(0.55))
-                                    .frame(width: 2)
                                 Text(quote)
                                     .font(.system(size: 12.5))
                                     .foregroundStyle(OrbitColors.secondaryText(scheme))
                                     .lineLimit(3)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.leading, 10)
+                                    .overlay(alignment: .leading) {
+                                        RoundedRectangle(cornerRadius: 1)
+                                            .fill(OrbitColors.secondaryText(scheme).opacity(0.55))
+                                            .frame(width: 2)
+                                    }
                                 Button {
                                     store.removePendingQuote(at: idx)
                                 } label: {
@@ -664,6 +667,7 @@ struct RootView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 2)
                         }
                     }
