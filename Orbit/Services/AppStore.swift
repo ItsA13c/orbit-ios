@@ -384,10 +384,20 @@ final class AppStore: ObservableObject {
         guard isAuthenticated, !isDemoMode else { return }
         do {
             conversations = try await hub.fetchConversations()
+            sortConversations()
         } catch HubError.unauthorized {
             // handled by hub.onUnauthorized
         } catch {
             // keep existing list
+        }
+    }
+
+    private func sortConversations() {
+        conversations.sort { a, b in
+            if a.isPinned != b.isPinned {
+                return a.isPinned && !b.isPinned
+            }
+            return (a.updatedAt ?? 0) > (b.updatedAt ?? 0)
         }
     }
 
@@ -568,6 +578,68 @@ final class AppStore: ObservableObject {
             } catch {
                 errorBanner = error.localizedDescription
                 await refreshConversations()
+            }
+        }
+    }
+
+    func togglePinConversation(_ id: String) {
+        guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
+        let previous = conversations[idx]
+        guard !previous.isArchived else { return }
+        let nextPinned = !previous.isPinned
+        conversations[idx].pinned = nextPinned
+        sortConversations()
+        if currentConversation?.id == id {
+            currentConversation?.pinned = nextPinned
+        }
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                try await hub.updateConversation(id: id, pinned: nextPinned)
+            } catch {
+                if let rIdx = conversations.firstIndex(where: { $0.id == id }) {
+                    conversations[rIdx].pinned = previous.pinned
+                    sortConversations()
+                }
+                if currentConversation?.id == id {
+                    currentConversation?.pinned = previous.isPinned
+                }
+                errorBanner = error.localizedDescription
+            }
+        }
+    }
+
+    func toggleArchiveConversation(_ id: String) {
+        guard let idx = conversations.firstIndex(where: { $0.id == id }) else { return }
+        let previous = conversations[idx]
+        let nextArchived = !previous.isArchived
+        let nextPinned = nextArchived ? false : previous.isPinned
+        conversations[idx].archived = nextArchived
+        conversations[idx].pinned = nextPinned
+        sortConversations()
+        if currentConversation?.id == id {
+            currentConversation?.archived = nextArchived
+            currentConversation?.pinned = nextPinned
+        }
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                if nextArchived {
+                    try await hub.updateConversation(id: id, pinned: false, archived: true)
+                } else {
+                    try await hub.updateConversation(id: id, archived: false)
+                }
+            } catch {
+                if let rIdx = conversations.firstIndex(where: { $0.id == id }) {
+                    conversations[rIdx].archived = previous.archived
+                    conversations[rIdx].pinned = previous.pinned
+                    sortConversations()
+                }
+                if currentConversation?.id == id {
+                    currentConversation?.archived = previous.archived
+                    currentConversation?.pinned = previous.isPinned
+                }
+                errorBanner = error.localizedDescription
             }
         }
     }

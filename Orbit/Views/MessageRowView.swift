@@ -147,21 +147,6 @@ struct MessageRowView: View {
                             RoundedRectangle(cornerRadius: 20, style: .continuous)
                                 .strokeBorder(OrbitColors.border(scheme), lineWidth: 0.7)
                         )
-                        .textSelection(.enabled)
-                        .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = message.content
-                            } label: {
-                                Label("Copy", systemImage: "doc.on.doc")
-                            }
-                            if canEdit {
-                                Button {
-                                    store.activeSheet = .editMessage(message)
-                                } label: {
-                                    Label("Edit", systemImage: "pencil")
-                                }
-                            }
-                        }
                 }
 
                 // Subtle inline edit action for easy discovery on touch
@@ -185,27 +170,38 @@ struct MessageRowView: View {
     @ViewBuilder
     private func userBubbleContent(quotes: [String], body: String) -> some View {
         if quotes.isEmpty {
-            Text(message.content)
-                .font(.system(size: 15))
-                .foregroundStyle(OrbitColors.primaryText(scheme))
+            SelectableTextView(
+                text: message.content,
+                font: .systemFont(ofSize: 15, weight: .regular),
+                color: UIColor(OrbitColors.primaryText(scheme)),
+                lineSpacing: 1.5,
+                hugWidth: true
+            )
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(quotes.enumerated()), id: \.offset) { _, quote in
-                    Text(quote)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(OrbitColors.secondaryText(scheme))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 10)
-                        .overlay(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(OrbitColors.secondaryText(scheme).opacity(0.45))
-                                .frame(width: 2)
-                        }
+                    SelectableTextView(
+                        text: quote,
+                        font: .systemFont(ofSize: 13.5, weight: .regular),
+                        color: UIColor(OrbitColors.secondaryText(scheme)),
+                        lineSpacing: 1.2,
+                        hugWidth: true
+                    )
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(OrbitColors.secondaryText(scheme).opacity(0.45))
+                            .frame(width: 2)
+                    }
                 }
                 if !body.isEmpty {
-                    Text(body)
-                        .font(.system(size: 15))
-                        .foregroundStyle(OrbitColors.primaryText(scheme))
+                    SelectableTextView(
+                        text: body,
+                        font: .systemFont(ofSize: 15, weight: .regular),
+                        color: UIColor(OrbitColors.primaryText(scheme)),
+                        lineSpacing: 1.5,
+                        hugWidth: true
+                    )
                 }
             }
         }
@@ -296,7 +292,6 @@ struct AssistantTurnView: View {
                             )
                         case .text(_, let text):
                             OrbitMarkdownView(text: text)
-                                .textSelection(.enabled)
                         }
                     }
                 }
@@ -311,7 +306,6 @@ struct AssistantTurnView: View {
 
                 if !turn.content.isEmpty {
                     OrbitMarkdownView(text: turn.content)
-                        .textSelection(.enabled)
                 }
             }
 

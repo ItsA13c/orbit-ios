@@ -64,9 +64,7 @@ struct OrbitMarkdownView: View {
                 .padding(.top, level == 1 ? 4 : 6)
 
         case .paragraph(let t):
-            inlineText(t, size: muted ? 13 : 15, weight: .regular)
-                .lineSpacing(3.2)
-                .fixedSize(horizontal: false, vertical: true)
+            inlineText(t, size: muted ? 13 : 15, weight: .regular, lineSpacing: 3.2)
 
         case .blockquote(let lines):
             HStack(alignment: .top, spacing: 0) {
@@ -121,12 +119,12 @@ struct OrbitMarkdownView: View {
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    Text(highlightCode(code, language: lang, scheme: scheme))
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .lineSpacing(3.5)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .textSelection(.enabled)
+                    SelectableTextView(
+                        attributedText: highlightCodeNS(code, language: lang, scheme: scheme),
+                        hugWidth: true
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                 }
             }
             .background(
@@ -139,33 +137,31 @@ struct OrbitMarkdownView: View {
             )
 
         case .bullet(let indent, let t):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 Text(indent > 0 ? "◦" : "•")
                     .font(.system(size: indent > 0 ? 15 : 14, weight: .semibold))
                     .foregroundStyle(OrbitColors.secondaryText(scheme))
                 inlineText(t, size: muted ? 13 : 15, weight: .regular)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(indent) * 16 + 4)
 
         case .numbered(let indent, let num, let t):
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .top, spacing: 7) {
                 Text("\(num).")
                     .font(.system(size: muted ? 13 : 14.5, weight: .medium))
                     .foregroundStyle(OrbitColors.secondaryText(scheme))
                     .monospacedDigit()
                 inlineText(t, size: muted ? 13 : 15, weight: .regular)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(indent) * 16 + 4)
 
         case .checkbox(let checked, let t):
             let key = "\(index):\(t)"
             let isOn = toggledChecks.contains(key) ? !checked : checked
-            Button {
-                if toggledChecks.contains(key) { toggledChecks.remove(key) } else { toggledChecks.insert(key) }
-            } label: {
-                HStack(alignment: .center, spacing: 9) {
+            HStack(alignment: .top, spacing: 9) {
+                Button {
+                    if toggledChecks.contains(key) { toggledChecks.remove(key) } else { toggledChecks.insert(key) }
+                } label: {
                     ZStack {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(isOn ? OrbitColors.accent : Color.clear)
@@ -180,11 +176,11 @@ struct OrbitMarkdownView: View {
                                 .foregroundStyle(.white)
                         }
                     }
-                    inlineText(t, size: 15, weight: .regular)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 1)
                 }
+                .buttonStyle(.plain)
+                inlineText(t, size: 15, weight: .regular)
             }
-            .buttonStyle(.plain)
             .padding(.leading, 2)
 
         case .table(let headers, let alignments, let rows):
@@ -193,8 +189,7 @@ struct OrbitMarkdownView: View {
                     GridRow {
                         ForEach(headers.indices, id: \.self) { ci in
                             let align = ci < alignments.count ? alignments[ci] : .leading
-                            inlineText(headers[ci], size: 13, weight: .semibold)
-                                .multilineTextAlignment(align)
+                            inlineText(headers[ci], size: 13, weight: .semibold, alignment: nsTextAlign(align), hugWidth: true)
                                 .frame(alignment: frameAlign(align))
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 8)
@@ -207,8 +202,7 @@ struct OrbitMarkdownView: View {
                             ForEach(headers.indices, id: \.self) { ci in
                                 let cell = ci < rows[ri].count ? rows[ri][ci] : ""
                                 let align = ci < alignments.count ? alignments[ci] : .leading
-                                inlineText(cell, size: 13, weight: .regular, forceMuted: true)
-                                    .multilineTextAlignment(align)
+                                inlineText(cell, size: 13, weight: .regular, forceMuted: true, alignment: nsTextAlign(align), hugWidth: true)
                                     .frame(alignment: frameAlign(align))
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 7)
@@ -256,29 +250,107 @@ struct OrbitMarkdownView: View {
         }
     }
 
-    private func inlineText(_ raw: String, size: CGFloat, weight: Font.Weight, forceMuted: Bool = false) -> Text {
+    private func nsTextAlign(_ a: TextAlignment) -> NSTextAlignment {
+        switch a {
+        case .center: return .center
+        case .trailing: return .right
+        default: return .left
+        }
+    }
+
+    private func inlineText(
+        _ raw: String,
+        size: CGFloat,
+        weight: UIFont.Weight,
+        forceMuted: Bool = false,
+        lineSpacing: CGFloat = 0,
+        alignment: NSTextAlignment = .natural,
+        hugWidth: Bool = false
+    ) -> some View {
+        SelectableTextView(
+            attributedText: buildInlineNSAttributedString(
+                raw,
+                size: size,
+                weight: weight,
+                forceMuted: forceMuted,
+                lineSpacing: lineSpacing,
+                alignment: alignment
+            ),
+            hugWidth: hugWidth
+        )
+    }
+
+    private func buildInlineNSAttributedString(
+        _ raw: String,
+        size: CGFloat,
+        weight: UIFont.Weight,
+        forceMuted: Bool = false,
+        lineSpacing: CGFloat = 0,
+        alignment: NSTextAlignment = .natural
+    ) -> NSAttributedString {
         let converted = convertInlineMath(raw)
-        let fg = (muted || forceMuted) ? OrbitColors.secondaryText(scheme) : OrbitColors.primaryText(scheme)
-        if var attr = try? AttributedString(
+        let fgColor = UIColor((muted || forceMuted) ? OrbitColors.secondaryText(scheme) : OrbitColors.primaryText(scheme))
+        let baseFont = UIFont.systemFont(ofSize: size, weight: weight)
+        let codeFG: UIColor = scheme == .dark
+            ? UIColor(red: 0.84, green: 0.90, blue: 1.0, alpha: 1.0)
+            : UIColor(red: 0.11, green: 0.24, blue: 0.47, alpha: 1.0)
+        let accentUI = UIColor(OrbitColors.accent)
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineSpacing = lineSpacing
+        paragraphStyle.alignment = alignment
+
+        guard let attr = try? AttributedString(
             markdown: converted,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            attr.foregroundColor = fg
-            attr.font = .system(size: size, weight: weight)
-            for run in attr.runs {
-                if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                    attr[run.range].font = .system(size: max(12, size - 1.5), design: .monospaced)
-                    attr[run.range].backgroundColor = OrbitColors.accent.opacity(0.15)
-                    attr[run.range].foregroundColor = scheme == .dark ? Color(red: 0.84, green: 0.90, blue: 1.0) : Color(red: 0.11, green: 0.24, blue: 0.47)
+        ) else {
+            return NSAttributedString(
+                string: converted,
+                attributes: [
+                    .font: baseFont,
+                    .foregroundColor: fgColor,
+                    .paragraphStyle: paragraphStyle
+                ]
+            )
+        }
+
+        let result = NSMutableAttributedString()
+        let baseTraits = baseFont.fontDescriptor.symbolicTraits
+        for run in attr.runs {
+            let piece = String(attr[run.range].characters)
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: baseFont,
+                .foregroundColor: fgColor,
+                .paragraphStyle: paragraphStyle
+            ]
+            if let intent = run.inlinePresentationIntent {
+                var traits = baseTraits
+                if intent.contains(.stronglyEmphasized) {
+                    traits.insert(.traitBold)
                 }
-                if run.link != nil {
-                    attr[run.range].foregroundColor = OrbitColors.accent
-                    attr[run.range].underlineStyle = .single
+                if intent.contains(.emphasized) {
+                    traits.insert(.traitItalic)
+                }
+                if traits != baseTraits,
+                   let descriptor = baseFont.fontDescriptor.withSymbolicTraits(traits) {
+                    attrs[.font] = UIFont(descriptor: descriptor, size: size)
+                }
+                if intent.contains(.strikethrough) {
+                    attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                }
+                if intent.contains(.code) {
+                    attrs[.font] = UIFont.monospacedSystemFont(ofSize: max(12, size - 1.5), weight: .regular)
+                    attrs[.backgroundColor] = accentUI.withAlphaComponent(0.15)
+                    attrs[.foregroundColor] = codeFG
                 }
             }
-            return Text(attr)
+            if let link = run.link {
+                attrs[.link] = link
+                attrs[.foregroundColor] = accentUI
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            }
+            result.append(NSAttributedString(string: piece, attributes: attrs))
         }
-        return Text(converted).font(.system(size: size, weight: weight)).foregroundStyle(fg)
+        return result
     }
 
     // MARK: - Block Parser
@@ -613,24 +685,41 @@ struct OrbitMarkdownView: View {
 
     // MARK: - Lightweight Syntax Highlighting
 
-    private func highlightCode(_ code: String, language: String, scheme: ColorScheme) -> AttributedString {
-        var attr = AttributedString(code)
-        let baseColor = scheme == .dark ? Color(red: 0.886, green: 0.910, blue: 0.941) : Color(red: 0.118, green: 0.161, blue: 0.231)
-        attr.foregroundColor = baseColor
+    private func highlightCodeNS(_ code: String, language: String, scheme: ColorScheme) -> NSAttributedString {
+        let baseColor: UIColor = scheme == .dark
+            ? UIColor(red: 0.886, green: 0.910, blue: 0.941, alpha: 1.0)
+            : UIColor(red: 0.118, green: 0.161, blue: 0.231, alpha: 1.0)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3.5
+        let attr = NSMutableAttributedString(
+            string: code,
+            attributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular),
+                .foregroundColor: baseColor,
+                .paragraphStyle: style
+            ]
+        )
 
-        let kwColor = scheme == .dark ? Color(red: 0.78, green: 0.57, blue: 0.92) : Color(red: 0.49, green: 0.23, blue: 0.93)
-        let strColor = scheme == .dark ? Color(red: 0.76, green: 0.91, blue: 0.55) : Color(red: 0.08, green: 0.50, blue: 0.24)
-        let typeColor = scheme == .dark ? Color(red: 0.51, green: 0.67, blue: 1.0) : Color(red: 0.15, green: 0.39, blue: 0.92)
-        let commentColor = scheme == .dark ? Color(red: 0.45, green: 0.50, blue: 0.58) : Color(red: 0.45, green: 0.50, blue: 0.56)
+        let kwColor: UIColor = scheme == .dark
+            ? UIColor(red: 0.78, green: 0.57, blue: 0.92, alpha: 1.0)
+            : UIColor(red: 0.49, green: 0.23, blue: 0.93, alpha: 1.0)
+        let strColor: UIColor = scheme == .dark
+            ? UIColor(red: 0.76, green: 0.91, blue: 0.55, alpha: 1.0)
+            : UIColor(red: 0.08, green: 0.50, blue: 0.24, alpha: 1.0)
+        let typeColor: UIColor = scheme == .dark
+            ? UIColor(red: 0.51, green: 0.67, blue: 1.0, alpha: 1.0)
+            : UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1.0)
+        let commentColor: UIColor = scheme == .dark
+            ? UIColor(red: 0.45, green: 0.50, blue: 0.58, alpha: 1.0)
+            : UIColor(red: 0.45, green: 0.50, blue: 0.56, alpha: 1.0)
 
-        func tint(pattern: String, color: Color) {
+        let ns = code as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        func tint(pattern: String, color: UIColor) {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return }
-            let ns = code as NSString
-            for match in regex.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
-                if let range = Range(match.range, in: code),
-                   let aRange = Range(range, in: attr) {
-                    attr[aRange].foregroundColor = color
-                }
+            for match in regex.matches(in: code, range: fullRange) {
+                attr.addAttribute(.foregroundColor, value: color, range: match.range)
             }
         }
 
@@ -638,13 +727,9 @@ struct OrbitMarkdownView: View {
         tint(pattern: "\\b[A-Z][A-Za-z0-9_]+\\b", color: typeColor)
         // Match strings and comments in one combined pass so `//` or `#` inside strings are never recolored as comments.
         if let regex = try? NSRegularExpression(pattern: "(\"([^\"\\\\]|\\\\.)*\")|(//[^\\n]*|#[^\\n]*)", options: []) {
-            let ns = code as NSString
-            for match in regex.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
-                if let range = Range(match.range, in: code),
-                   let aRange = Range(range, in: attr) {
-                    let isString = match.range(at: 1).location != NSNotFound
-                    attr[aRange].foregroundColor = isString ? strColor : commentColor
-                }
+            for match in regex.matches(in: code, range: fullRange) {
+                let isString = match.range(at: 1).location != NSNotFound
+                attr.addAttribute(.foregroundColor, value: isString ? strColor : commentColor, range: match.range)
             }
         }
         return attr

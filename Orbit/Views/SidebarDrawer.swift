@@ -6,6 +6,19 @@ struct SidebarDrawer: View {
     @ObservedObject var code: CodeStore
     @State private var renamingId: String?
     @State private var renameText = ""
+    @State private var showArchived = false
+
+    private var pinnedChats: [ConversationSummary] {
+        store.conversations.filter { !$0.isArchived && $0.isPinned }
+    }
+
+    private var activeChats: [ConversationSummary] {
+        store.conversations.filter { !$0.isArchived && !$0.isPinned }
+    }
+
+    private var archivedChats: [ConversationSummary] {
+        store.conversations.filter { $0.isArchived }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -61,61 +74,68 @@ struct SidebarDrawer: View {
                     store.activeSheet = .mcpServers
                 }
 
-                Text("History")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(OrbitColors.tertiaryText(scheme))
-                    .padding(.top, 18)
-                    .padding(.bottom, 6)
-                    .padding(.horizontal, 10)
-
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        if store.conversations.isEmpty {
+                        if !pinnedChats.isEmpty {
+                            sectionHeader("Pinned")
+                                .padding(.top, 16)
+                                .padding(.bottom, 4)
+                            ForEach(pinnedChats) { conv in
+                                conversationRow(conv)
+                            }
+                        }
+
+                        sectionHeader("History")
+                            .padding(.top, pinnedChats.isEmpty ? 16 : 14)
+                            .padding(.bottom, 4)
+
+                        if pinnedChats.isEmpty && activeChats.isEmpty && archivedChats.isEmpty {
                             Text("No conversations yet")
                                 .font(.system(size: 13))
                                 .foregroundStyle(OrbitColors.tertiaryText(scheme))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
+                        } else if activeChats.isEmpty {
+                            Text("No other chats")
+                                .font(.system(size: 13))
+                                .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
                         } else {
-                            ForEach(store.conversations) { conv in
-                                let active = store.rootMode == .chat && store.currentConversationId == conv.id
-                                Button {
-                                    store.selectConversation(conv.id)
-                                    store.showDrawer = false
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Text(conv.title)
-                                            .font(.system(size: 14.5))
-                                            .foregroundStyle(OrbitColors.primaryText(scheme))
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                        Spacer()
-                                        if conv.streaming == true {
-                                            Circle()
-                                                .fill(OrbitColors.accent)
-                                                .frame(width: 7, height: 7)
-                                        }
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 10)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .fill(active ? (scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)) : Color.clear)
-                                    )
+                            ForEach(activeChats) { conv in
+                                conversationRow(conv)
+                            }
+                        }
+
+                        if !archivedChats.isEmpty {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    showArchived.toggle()
                                 }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button {
-                                        renameText = conv.title
-                                        renamingId = conv.id
-                                    } label: {
-                                        Label("Rename", systemImage: "pencil")
-                                    }
-                                    Button(role: .destructive) {
-                                        store.deleteConversation(conv.id)
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
-                                    }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: showArchived ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                    Text("Archived")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                                    Text("\(archivedChats.count)")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(OrbitColors.tertiaryText(scheme).opacity(0.75))
+                                        .monospacedDigit()
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.top, 16)
+                                .padding(.bottom, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if showArchived {
+                                ForEach(archivedChats) { conv in
+                                    conversationRow(conv)
                                 }
                             }
                         }
@@ -148,6 +168,72 @@ struct SidebarDrawer: View {
             Button("Save") {
                 if let id = renamingId { store.renameConversation(id, title: renameText) }
                 renamingId = nil
+            }
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(OrbitColors.tertiaryText(scheme))
+            .padding(.horizontal, 10)
+    }
+
+    private func conversationRow(_ conv: ConversationSummary) -> some View {
+        let active = store.rootMode == .chat && store.currentConversationId == conv.id
+        return Button {
+            store.selectConversation(conv.id)
+            store.showDrawer = false
+        } label: {
+            HStack(spacing: 8) {
+                Text(conv.title)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(conv.isArchived ? OrbitColors.secondaryText(scheme) : OrbitColors.primaryText(scheme))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer()
+                if conv.isPinned && !conv.isArchived {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(OrbitColors.tertiaryText(scheme))
+                }
+                if conv.streaming == true {
+                    Circle()
+                        .fill(OrbitColors.accent)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(active ? (scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if !conv.isArchived {
+                Button {
+                    store.togglePinConversation(conv.id)
+                } label: {
+                    Label(conv.isPinned ? "Unpin" : "Pin", systemImage: conv.isPinned ? "pin.slash" : "pin")
+                }
+            }
+            Button {
+                store.toggleArchiveConversation(conv.id)
+            } label: {
+                Label(conv.isArchived ? "Unarchive" : "Archive", systemImage: conv.isArchived ? "archivebox.fill" : "archivebox")
+            }
+            Button {
+                renameText = conv.title
+                renamingId = conv.id
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                store.deleteConversation(conv.id)
+            } label: {
+                Label("Delete", systemImage: "trash")
             }
         }
     }

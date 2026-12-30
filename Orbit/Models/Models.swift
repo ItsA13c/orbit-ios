@@ -408,11 +408,16 @@ struct ConversationSummary: Identifiable, Codable, Equatable {
     var temperature: Double? = nil
     var mcpEnabled: Bool? = nil
     var streaming: Bool? = nil
+    var pinned: Bool? = nil
+    var archived: Bool? = nil
     var createdAt: Double? = nil
     var updatedAt: Double? = nil
 
+    var isPinned: Bool { pinned ?? false }
+    var isArchived: Bool { archived ?? false }
+
     enum CodingKeys: String, CodingKey {
-        case id, title, providerId, modelId, systemPrompt, reasoningEffort, temperature, mcpEnabled, streaming, createdAt, updatedAt
+        case id, title, providerId, modelId, systemPrompt, reasoningEffort, temperature, mcpEnabled, streaming, pinned, archived, createdAt, updatedAt
     }
 
     init(
@@ -425,6 +430,8 @@ struct ConversationSummary: Identifiable, Codable, Equatable {
         temperature: Double? = nil,
         mcpEnabled: Bool? = nil,
         streaming: Bool? = nil,
+        pinned: Bool? = nil,
+        archived: Bool? = nil,
         createdAt: Double? = nil,
         updatedAt: Double? = nil
     ) {
@@ -437,6 +444,8 @@ struct ConversationSummary: Identifiable, Codable, Equatable {
         self.temperature = temperature
         self.mcpEnabled = mcpEnabled
         self.streaming = streaming
+        self.pinned = pinned
+        self.archived = archived
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -452,6 +461,8 @@ struct ConversationSummary: Identifiable, Codable, Equatable {
         temperature = c.decodeLossyDoubleOrNil(forKey: .temperature)
         mcpEnabled = c.decodeLossyBoolOrNil(forKey: .mcpEnabled)
         streaming = c.decodeLossyBoolOrNil(forKey: .streaming)
+        pinned = c.decodeLossyBoolOrNil(forKey: .pinned)
+        archived = c.decodeLossyBoolOrNil(forKey: .archived)
         createdAt = c.decodeLossyDoubleOrNil(forKey: .createdAt)
         updatedAt = c.decodeLossyDoubleOrNil(forKey: .updatedAt)
     }
@@ -467,6 +478,8 @@ struct ConversationDetail: Identifiable, Equatable {
     var temperature: Double?
     var mcpEnabled: Bool
     var streaming: Bool
+    var pinned: Bool = false
+    var archived: Bool = false
     var createdAt: Double?
     var updatedAt: Double?
     var messages: [ChatMessage]
@@ -486,6 +499,8 @@ struct ConversationDetail: Identifiable, Equatable {
             temperature: temperature,
             mcpEnabled: mcpEnabled,
             streaming: streaming,
+            pinned: pinned,
+            archived: archived,
             createdAt: createdAt,
             updatedAt: updatedAt
         )

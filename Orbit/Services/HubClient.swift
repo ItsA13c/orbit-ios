@@ -270,7 +270,10 @@ final class HubClient: @unchecked Sendable {
     // MARK: - Conversations
 
     func fetchConversations() async throws -> [ConversationSummary] {
-        let req = try makeRequest(path: "/api/conversations")
+        let req = try makeRequest(
+            path: "/api/conversations",
+            queryItems: [URLQueryItem(name: "includeArchived", value: "true")]
+        )
         let res = try await performDecode(ConversationsListResponse.self, req)
         return res.conversations
     }
@@ -313,6 +316,8 @@ final class HubClient: @unchecked Sendable {
             temperature: raw.conversation.temperature,
             mcpEnabled: raw.conversation.mcpEnabled ?? true,
             streaming: raw.conversation.streaming ?? false,
+            pinned: raw.conversation.isPinned,
+            archived: raw.conversation.isArchived,
             createdAt: raw.conversation.createdAt,
             updatedAt: raw.conversation.updatedAt,
             messages: raw.messages
@@ -327,7 +332,9 @@ final class HubClient: @unchecked Sendable {
         systemPrompt: String? = nil,
         reasoningEffort: String?? = nil,
         temperature: Double?? = nil,
-        mcpEnabled: Bool? = nil
+        mcpEnabled: Bool? = nil,
+        pinned: Bool? = nil,
+        archived: Bool? = nil
     ) async throws {
         var body: [String: Any] = [:]
         if let title { body["title"] = title }
@@ -341,6 +348,8 @@ final class HubClient: @unchecked Sendable {
             body["temperature"] = temperature ?? NSNull()
         }
         if let mcpEnabled { body["mcpEnabled"] = mcpEnabled }
+        if let pinned { body["pinned"] = pinned }
+        if let archived { body["archived"] = archived }
         let encoded = Self.encodePathSegment(id)
         let req = try makeRequest(path: "/api/conversations/\(encoded)", method: "PATCH", jsonBody: body)
         _ = try await performData(req, authenticated: true)
