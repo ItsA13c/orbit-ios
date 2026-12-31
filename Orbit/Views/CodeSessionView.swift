@@ -446,27 +446,29 @@ struct CodeSessionView: View {
         case .user(_, let text, _):
             HStack {
                 Spacer(minLength: 48)
-                SelectableTextView(
-                    attributedText: inlineMarkdownNS(
-                        text,
-                        size: 13.5,
-                        color: UIColor(OrbitCodePalette.text(scheme)),
-                        lineSpacing: 2
-                    ),
-                    hugWidth: true
-                )
-                .padding(.horizontal, 13)
-                .padding(.vertical, 10)
-                .background(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 18,
-                        bottomLeadingRadius: 18,
-                        bottomTrailingRadius: 5,
-                        topTrailingRadius: 18,
-                        style: .continuous
+                Text(inlineMarkdown(text))
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(OrbitCodePalette.text(scheme))
+                    .lineSpacing(2)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                    .background(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 18,
+                            bottomLeadingRadius: 18,
+                            bottomTrailingRadius: 5,
+                            topTrailingRadius: 18,
+                            style: .continuous
+                        )
+                        .fill(OrbitCodePalette.surf2(scheme))
                     )
-                    .fill(OrbitCodePalette.surf2(scheme))
-                )
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = text
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                    }
             }
 
         case .assistant(_, let text, let reasoning, let streaming, _):
@@ -844,59 +846,11 @@ struct CodeSessionView: View {
         .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(OrbitCodePalette.elev3(scheme).opacity(0.94)))
     }
 
-    private func inlineMarkdownNS(_ text: String, size: CGFloat, color: UIColor, lineSpacing: CGFloat) -> NSAttributedString {
-        let baseFont = UIFont.systemFont(ofSize: size, weight: .regular)
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = lineSpacing
-        let accentUI = UIColor(OrbitColors.accent)
-        let codeFG: UIColor = scheme == .dark
-            ? UIColor(red: 0.84, green: 0.90, blue: 1.0, alpha: 1.0)
-            : UIColor(red: 0.11, green: 0.24, blue: 0.47, alpha: 1.0)
-
-        guard let attr = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) else {
-            return NSAttributedString(
-                string: text,
-                attributes: [.font: baseFont, .foregroundColor: color, .paragraphStyle: style]
-            )
+    private func inlineMarkdown(_ text: String) -> AttributedString {
+        if let attr = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return attr
         }
-
-        let result = NSMutableAttributedString()
-        let baseTraits = baseFont.fontDescriptor.symbolicTraits
-        for run in attr.runs {
-            let piece = String(attr[run.range].characters)
-            var attrs: [NSAttributedString.Key: Any] = [
-                .font: baseFont,
-                .foregroundColor: color,
-                .paragraphStyle: style
-            ]
-            if let intent = run.inlinePresentationIntent {
-                var traits = baseTraits
-                if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
-                if intent.contains(.emphasized) { traits.insert(.traitItalic) }
-                if traits != baseTraits,
-                   let descriptor = baseFont.fontDescriptor.withSymbolicTraits(traits) {
-                    attrs[.font] = UIFont(descriptor: descriptor, size: size)
-                }
-                if intent.contains(.strikethrough) {
-                    attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                }
-                if intent.contains(.code) {
-                    attrs[.font] = UIFont.monospacedSystemFont(ofSize: max(11, size - 1), weight: .regular)
-                    attrs[.backgroundColor] = accentUI.withAlphaComponent(0.15)
-                    attrs[.foregroundColor] = codeFG
-                }
-            }
-            if let link = run.link {
-                attrs[.link] = link
-                attrs[.foregroundColor] = accentUI
-                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-            }
-            result.append(NSAttributedString(string: piece, attributes: attrs))
-        }
-        return result
+        return AttributedString(text)
     }
 
     private func sendPrompt() {
