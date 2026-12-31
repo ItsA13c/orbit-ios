@@ -19,6 +19,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "0.3.4.3",
+          "buildVersion": "20",
+          "date": "2026-12-31",
+          "localizedDescription": "Orbit 0.3.4.3 unsigned generic iOS release.",
+          "downloadURL": "https://github.com/ItsA13c/orbit-ios/releases/download/v0.3.4.3/Orbit-unsigned.ipa",
+          "size": 1878192,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.3.4.2",
           "buildVersion": "19",
           "date": "2026-12-30",
