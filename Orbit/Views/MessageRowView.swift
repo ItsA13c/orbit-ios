@@ -274,8 +274,14 @@ struct AssistantTurnView: View {
         }.joined(separator: "\n\n")
     }
 
+    private static let sourceURLRegex = try? NSRegularExpression(
+        pattern: "https?://[^\\s\"'\\)\\]>]+",
+        options: []
+    )
+
     private var sources: [ExtractedSource] {
-        extractSources(from: allToolCalls)
+        guard !turn.isStreaming, !allToolCalls.isEmpty else { return [] }
+        return extractSources(from: allToolCalls)
     }
 
     var body: some View {
@@ -298,6 +304,7 @@ struct AssistantTurnView: View {
                             )
                         case .text(_, let text):
                             OrbitMarkdownView(text: text, onQuote: { store.addPendingQuote($0) })
+                                .equatable()
                         }
                     }
                 }
@@ -312,6 +319,7 @@ struct AssistantTurnView: View {
 
                 if !turn.content.isEmpty {
                     OrbitMarkdownView(text: turn.content, onQuote: { store.addPendingQuote($0) })
+                        .equatable()
                 }
             }
 
@@ -430,7 +438,7 @@ struct AssistantTurnView: View {
     private func extractSources(from calls: [HubToolCall]) -> [ExtractedSource] {
         var seen = Set<String>()
         var out: [ExtractedSource] = []
-        guard let regex = try? NSRegularExpression(pattern: "https?://[^\\s\"'\\)\\]>]+", options: []) else { return out }
+        guard let regex = Self.sourceURLRegex else { return out }
         for call in calls {
             guard let text = call.result else { continue }
             let ns = text as NSString
@@ -514,6 +522,7 @@ private struct ActivityDisclosureView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             if let reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 OrbitMarkdownView(text: reasoning, muted: true)
+                                    .equatable()
                             }
                             ForEach(toolCalls) { tc in
                                 InlineToolStepView(record: tc)

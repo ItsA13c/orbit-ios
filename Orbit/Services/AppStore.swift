@@ -1163,7 +1163,7 @@ final class AppStore: ObservableObject {
     private func scheduleDeltaFlush() {
         guard flushTask == nil else { return }
         flushTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 33_000_000) // ~30fps
+            try? await Task.sleep(nanoseconds: 50_000_000) // ~20fps
             guard let self else { return }
             self.flushTask = nil
             self.flushPendingDeltas()

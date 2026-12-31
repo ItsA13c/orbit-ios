@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+private final class CodeScrollMetrics {
+    var bottomMaxY: CGFloat? = nil
+    var lastAutoScrollAt: TimeInterval = 0
+}
+
 struct CodeSessionView: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
@@ -14,8 +19,7 @@ struct CodeSessionView: View {
     @State private var didScrollInitial = false
     @State private var autoFollow = true
     @State private var isUserDragging = false
-    @State private var bottomOffsetMaxY: CGFloat? = nil
-    @State private var lastAutoScrollAt: TimeInterval = 0
+    @State private var scrollMetrics = CodeScrollMetrics()
     @State private var showScrollToBottom = false
     @FocusState private var composerFocused: Bool
 
@@ -23,17 +27,17 @@ struct CodeSessionView: View {
         guard let last = code.transcript.last else { return "" }
         switch last {
         case .user(let id, let text, _):
-            return "u:\(id):\(text.count)"
+            return "u:\(id):\(text.utf8.count)"
         case .assistant(let id, let text, let reasoning, let streaming, _):
-            return "a:\(id):\(text.count):\(reasoning?.count ?? 0):\(streaming)"
+            return "a:\(id):\(text.utf8.count):\(reasoning?.utf8.count ?? 0):\(streaming)"
         case .tool(let s):
-            return "t:\(s.id):\(s.output?.count ?? 0):\(s.running)"
+            return "t:\(s.id):\(s.output?.utf8.count ?? 0):\(s.running)"
         case .diff(let d):
             return "d:\(d.id)"
         case .uiResolved(let id, _, _, _, _):
             return "ur:\(id)"
         case .note(let id, let text, _, _):
-            return "n:\(id):\(text.count)"
+            return "n:\(id):\(text.utf8.count)"
         }
     }
 
@@ -114,28 +118,31 @@ struct CodeSessionView: View {
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 6)
                                 .onChanged { value in
-                                    isUserDragging = true
+                                    if !isUserDragging { isUserDragging = true }
                                     if value.translation.height > 4 && autoFollow {
                                         autoFollow = false
                                     }
                                 }
                                 .onEnded { _ in
-                                    isUserDragging = false
+                                    if isUserDragging { isUserDragging = false }
                                 }
                         )
                         .onPreferenceChange(CodeBottomOffsetKey.self) { maxY in
-                            bottomOffsetMaxY = maxY
+                            scrollMetrics.bottomMaxY = maxY
                             guard let maxY else {
-                                if !autoFollow { showScrollToBottom = true }
+                                if !autoFollow && !showScrollToBottom { showScrollToBottom = true }
                                 return
                             }
                             let dist = maxY - outerGeo.size.height
                             let overflowing = dist > 2
                             let nearBottom = dist <= 40
-                            showScrollToBottom = dist > 120
+                            let shouldShow = dist > 120
+                            if showScrollToBottom != shouldShow {
+                                showScrollToBottom = shouldShow
+                            }
                             if !isUserDragging && !autoFollow && nearBottom && dist >= -24 {
                                 autoFollow = true
-                            } else if !overflowing && !autoFollow && !isUserDragging {
+                            } else if !overflowing && !autoFollow && !isUserDragging && showScrollToBottom {
                                 showScrollToBottom = false
                             }
                         }
@@ -145,7 +152,7 @@ struct CodeSessionView: View {
                                 autoFollow = true
                                 showScrollToBottom = false
                                 DispatchQueue.main.async {
-                                    if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                    if let maxY = scrollMetrics.bottomMaxY, maxY > outerGeo.size.height + 2 {
                                         scrollCodeToBottomNoAnim(proxy)
                                     }
                                 }
@@ -155,7 +162,7 @@ struct CodeSessionView: View {
                             didScrollInitial = false
                             autoFollow = true
                             showScrollToBottom = false
-                            lastAutoScrollAt = 0
+                            scrollMetrics.lastAutoScrollAt = 0
                         }
                         .onChange(of: code.transcript.count) { _, newCount in
                             if newCount > 0 && !didScrollInitial {
@@ -163,21 +170,21 @@ struct CodeSessionView: View {
                                 autoFollow = true
                                 showScrollToBottom = false
                                 DispatchQueue.main.async {
-                                    if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                    if let maxY = scrollMetrics.bottomMaxY, maxY > outerGeo.size.height + 2 {
                                         scrollCodeToBottomNoAnim(proxy)
                                     }
                                 }
                             } else if autoFollow && !isUserDragging && (code.isStreaming || newCount > 0) {
-                                guard let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 else { return }
+                                guard let maxY = scrollMetrics.bottomMaxY, maxY > outerGeo.size.height + 2 else { return }
                                 scrollCodeToBottomNoAnim(proxy)
                             }
                         }
                         .onChange(of: lastTranscriptSignature) { _, _ in
                             guard code.isStreaming && autoFollow && !isUserDragging else { return }
-                            guard let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 else { return }
+                            guard let maxY = scrollMetrics.bottomMaxY, maxY > outerGeo.size.height + 2 else { return }
                             let now = Date().timeIntervalSinceReferenceDate
-                            guard now - lastAutoScrollAt >= 0.12 else { return }
-                            lastAutoScrollAt = now
+                            guard now - scrollMetrics.lastAutoScrollAt >= 0.12 else { return }
+                            scrollMetrics.lastAutoScrollAt = now
                             scrollCodeToBottomNoAnim(proxy)
                         }
 
@@ -478,6 +485,7 @@ struct CodeSessionView: View {
                 }
                 if !text.isEmpty {
                     OrbitMarkdownView(text: text)
+                        .equatable()
                 } else if streaming {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini).tint(OrbitCodePalette.text3(scheme))
@@ -920,6 +928,7 @@ private struct CodeThinkingDisclosure: View {
                         .fill(OrbitCodePalette.surf3(scheme))
                         .frame(width: 2)
                     OrbitMarkdownView(text: text, muted: true)
+                        .equatable()
                         .padding(.leading, 11)
                 }
             }

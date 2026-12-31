@@ -29,7 +29,45 @@ enum MDBlock: Identifiable {
     }
 }
 
-struct OrbitMarkdownView: View {
+private final class BlocksCacheBox {
+    let blocks: [MDBlock]
+    init(_ blocks: [MDBlock]) { self.blocks = blocks }
+}
+
+private enum OrbitMarkdownCache {
+    static let blocks: NSCache<NSString, BlocksCacheBox> = {
+        let cache = NSCache<NSString, BlocksCacheBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    static let inline: NSCache<NSString, NSAttributedString> = {
+        let cache = NSCache<NSString, NSAttributedString>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    static let code: NSCache<NSString, NSAttributedString> = {
+        let cache = NSCache<NSString, NSAttributedString>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    static let keywordRegex = try? NSRegularExpression(
+        pattern: "\\b(struct|class|enum|func|let|var|return|if|else|for|in|while|import|guard|async|await|try|catch|def|const|function|export|from|curl|true|false|nil|null)\\b",
+        options: []
+    )
+    static let typeRegex = try? NSRegularExpression(
+        pattern: "\\b[A-Z][A-Za-z0-9_]+\\b",
+        options: []
+    )
+    static let stringOrCommentRegex = try? NSRegularExpression(
+        pattern: "(\"([^\"\\\\]|\\\\.)*\")|(//[^\\n]*|#[^\\n]*)",
+        options: []
+    )
+}
+
+struct OrbitMarkdownView: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     let text: String
     var muted: Bool = false
@@ -38,14 +76,28 @@ struct OrbitMarkdownView: View {
     @State private var toggledChecks: Set<String> = []
     @State private var copiedBlockId: String?
 
+    static func == (lhs: OrbitMarkdownView, rhs: OrbitMarkdownView) -> Bool {
+        lhs.text == rhs.text && lhs.muted == rhs.muted
+    }
+
     var body: some View {
-        let blocks = parseBlocks(text)
+        let blocks = cachedParseBlocks(text)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
                 renderBlock(block, index: offset)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func cachedParseBlocks(_ input: String) -> [MDBlock] {
+        let key = input as NSString
+        if let hit = OrbitMarkdownCache.blocks.object(forKey: key) {
+            return hit.blocks
+        }
+        let parsed = parseBlocks(input)
+        OrbitMarkdownCache.blocks.setObject(BlocksCacheBox(parsed), forKey: key)
+        return parsed
     }
 
     @ViewBuilder
@@ -305,6 +357,11 @@ struct OrbitMarkdownView: View {
         lineSpacing: CGFloat = 0,
         alignment: NSTextAlignment = .natural
     ) -> NSAttributedString {
+        let cacheKey = "\(scheme == .dark ? "d" : "l")|\(muted ? 1 : 0)|\(forceMuted ? 1 : 0)|\(size)|\(weight.rawValue)|\(lineSpacing)|\(alignment.rawValue)|\(raw)" as NSString
+        if let cached = OrbitMarkdownCache.inline.object(forKey: cacheKey) {
+            return cached
+        }
+
         let converted = convertInlineMath(raw)
         let fgColor = UIColor((muted || forceMuted) ? OrbitColors.secondaryText(scheme) : OrbitColors.primaryText(scheme))
         let baseFont = UIFont.systemFont(ofSize: size, weight: weight)
@@ -320,7 +377,7 @@ struct OrbitMarkdownView: View {
             markdown: converted,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) else {
-            return NSAttributedString(
+            let fallback = NSAttributedString(
                 string: converted,
                 attributes: [
                     .font: baseFont,
@@ -328,6 +385,8 @@ struct OrbitMarkdownView: View {
                     .paragraphStyle: paragraphStyle
                 ]
             )
+            OrbitMarkdownCache.inline.setObject(fallback, forKey: cacheKey)
+            return fallback
         }
 
         let result = NSMutableAttributedString()
@@ -367,6 +426,7 @@ struct OrbitMarkdownView: View {
             }
             result.append(NSAttributedString(string: piece, attributes: attrs))
         }
+        OrbitMarkdownCache.inline.setObject(result, forKey: cacheKey)
         return result
     }
 
@@ -703,6 +763,11 @@ struct OrbitMarkdownView: View {
     // MARK: - Lightweight Syntax Highlighting
 
     private func highlightCodeNS(_ code: String, language: String, scheme: ColorScheme) -> NSAttributedString {
+        let cacheKey = "\(scheme == .dark ? "d" : "l")|\(language)|\(code)" as NSString
+        if let cached = OrbitMarkdownCache.code.object(forKey: cacheKey) {
+            return cached
+        }
+
         let baseColor: UIColor = scheme == .dark
             ? UIColor(red: 0.886, green: 0.910, blue: 0.941, alpha: 1.0)
             : UIColor(red: 0.118, green: 0.161, blue: 0.231, alpha: 1.0)
@@ -733,22 +798,24 @@ struct OrbitMarkdownView: View {
         let ns = code as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
 
-        func tint(pattern: String, color: UIColor) {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return }
+        if let regex = OrbitMarkdownCache.keywordRegex {
             for match in regex.matches(in: code, range: fullRange) {
-                attr.addAttribute(.foregroundColor, value: color, range: match.range)
+                attr.addAttribute(.foregroundColor, value: kwColor, range: match.range)
             }
         }
-
-        tint(pattern: "\\b(struct|class|enum|func|let|var|return|if|else|for|in|while|import|guard|async|await|try|catch|def|const|function|export|from|curl|true|false|nil|null)\\b", color: kwColor)
-        tint(pattern: "\\b[A-Z][A-Za-z0-9_]+\\b", color: typeColor)
+        if let regex = OrbitMarkdownCache.typeRegex {
+            for match in regex.matches(in: code, range: fullRange) {
+                attr.addAttribute(.foregroundColor, value: typeColor, range: match.range)
+            }
+        }
         // Match strings and comments in one combined pass so `//` or `#` inside strings are never recolored as comments.
-        if let regex = try? NSRegularExpression(pattern: "(\"([^\"\\\\]|\\\\.)*\")|(//[^\\n]*|#[^\\n]*)", options: []) {
+        if let regex = OrbitMarkdownCache.stringOrCommentRegex {
             for match in regex.matches(in: code, range: fullRange) {
                 let isString = match.range(at: 1).location != NSNotFound
                 attr.addAttribute(.foregroundColor, value: isString ? strColor : commentColor, range: match.range)
             }
         }
+        OrbitMarkdownCache.code.setObject(attr, forKey: cacheKey)
         return attr
     }
 }

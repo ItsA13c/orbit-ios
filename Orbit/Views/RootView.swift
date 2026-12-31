@@ -7,6 +7,11 @@ private enum DrawerDragState: Equatable {
     case closing(CGFloat)
 }
 
+private final class ScrollMetrics {
+    var bottomMaxY: CGFloat? = nil
+    var lastAutoScrollAt: TimeInterval = 0
+}
+
 struct RootView: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
@@ -20,8 +25,7 @@ struct RootView: View {
     @State private var showScrollToBottom = false
     @State private var autoFollow = true
     @State private var isUserDragging = false
-    @State private var bottomOffsetMaxY: CGFloat? = nil
-    @State private var lastAutoScrollAt: TimeInterval = 0
+    @State private var scrollMetrics = ScrollMetrics()
     @State private var bottomDockHeight: CGFloat = 108
     @GestureState private var drawerDrag: DrawerDragState = .idle
     @FocusState private var composerFocused: Bool
@@ -485,28 +489,31 @@ struct RootView: View {
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 6)
                                 .onChanged { value in
-                                    isUserDragging = true
+                                    if !isUserDragging { isUserDragging = true }
                                     if value.translation.height > 4 && autoFollow {
                                         autoFollow = false
                                     }
                                 }
                                 .onEnded { _ in
-                                    isUserDragging = false
+                                    if isUserDragging { isUserDragging = false }
                                 }
                         )
                         .onPreferenceChange(BottomOffsetKey.self) { maxY in
-                            bottomOffsetMaxY = maxY
+                            scrollMetrics.bottomMaxY = maxY
                             guard let maxY else {
-                                if !autoFollow { showScrollToBottom = true }
+                                if !autoFollow && !showScrollToBottom { showScrollToBottom = true }
                                 return
                             }
                             let dist = maxY - outerGeo.size.height
                             let overflowing = dist > 2
                             let nearBottom = dist <= 40
-                            showScrollToBottom = dist > 120
+                            let shouldShow = dist > 120
+                            if showScrollToBottom != shouldShow {
+                                showScrollToBottom = shouldShow
+                            }
                             if !isUserDragging && !autoFollow && nearBottom && dist >= -24 {
                                 autoFollow = true
-                            } else if !overflowing && !autoFollow && !isUserDragging {
+                            } else if !overflowing && !autoFollow && !isUserDragging && showScrollToBottom {
                                 showScrollToBottom = false
                             }
                         }
@@ -514,25 +521,25 @@ struct RootView: View {
                             autoFollow = true
                             showScrollToBottom = false
                             DispatchQueue.main.async {
-                                if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                if let maxY = scrollMetrics.bottomMaxY, maxY > outerGeo.size.height + 2 {
                                     scrollToBottomNoAnim(proxy)
                                 }
                             }
                         }
                         .onChange(of: streamingScrollKey(conv.messages.last)) { _, _ in
                             guard store.isStreaming && autoFollow && !isUserDragging else { return }
-                            guard let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 else { return }
+                            guard let maxY = scrollMetrics.bottomMaxY, maxY > outerGeo.size.height + 2 else { return }
                             let now = Date().timeIntervalSinceReferenceDate
-                            guard now - lastAutoScrollAt >= 0.12 else { return }
-                            lastAutoScrollAt = now
+                            guard now - scrollMetrics.lastAutoScrollAt >= 0.12 else { return }
+                            scrollMetrics.lastAutoScrollAt = now
                             scrollToBottomNoAnim(proxy)
                         }
                         .onChange(of: conv.id) { _, _ in
                             autoFollow = true
                             showScrollToBottom = false
-                            lastAutoScrollAt = 0
+                            scrollMetrics.lastAutoScrollAt = 0
                             DispatchQueue.main.async {
-                                if let maxY = bottomOffsetMaxY, maxY > outerGeo.size.height + 2 {
+                                if let maxY = scrollMetrics.bottomMaxY, maxY > outerGeo.size.height + 2 {
                                     scrollToBottomNoAnim(proxy)
                                 }
                             }
@@ -797,9 +804,9 @@ struct RootView: View {
     private func streamingScrollKey(_ msg: ChatMessage?) -> String {
         guard let msg else { return "" }
         let blocksCount = msg.blocks?.count ?? 0
-        let lastBlockLen = msg.blocks?.last?.text?.count ?? 0
-        let reasoningLen = msg.reasoning?.count ?? 0
-        return "\(msg.id):\(msg.content.count):\(reasoningLen):\(blocksCount):\(lastBlockLen)"
+        let lastBlockLen = msg.blocks?.last?.text?.utf8.count ?? 0
+        let reasoningLen = msg.reasoning?.utf8.count ?? 0
+        return "\(msg.id):\(msg.content.utf8.count):\(reasoningLen):\(blocksCount):\(lastBlockLen)"
     }
 
     private enum DisplayItem: Identifiable {

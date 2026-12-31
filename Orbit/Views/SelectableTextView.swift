@@ -112,6 +112,9 @@ struct SelectableTextView: UIViewRepresentable {
                 .underlineStyle: NSUnderlineStyle.single.rawValue
             ]
         }
+        if let last = context.coordinator.lastApplied, last === attributedText {
+            return
+        }
         if let last = context.coordinator.lastApplied, last.isEqual(to: attributedText) {
             return
         }
@@ -120,6 +123,7 @@ struct SelectableTextView: UIViewRepresentable {
             return
         }
         context.coordinator.lastApplied = attributedText
+        context.coordinator.cachedSize = nil
         uiView.attributedText = attributedText
         uiView.invalidateIntrinsicContentSize()
     }
@@ -132,6 +136,17 @@ struct SelectableTextView: UIViewRepresentable {
             return nil
         }()
 
+        let textId = context.coordinator.lastApplied.map(ObjectIdentifier.init)
+        let widthKey: CGFloat = maxW.map { ($0 * 2).rounded() / 2 } ?? -1
+        if let textId,
+           let cached = context.coordinator.cachedSize,
+           cached.textId == textId,
+           cached.widthKey == widthKey,
+           cached.hugWidth == hugWidth {
+            return cached.size
+        }
+
+        let result: CGSize
         if hugWidth {
             let unconstrained = uiView.sizeThatFits(
                 CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -143,28 +158,46 @@ struct SelectableTextView: UIViewRepresentable {
                     let wrapped = uiView.sizeThatFits(
                         CGSize(width: fitW, height: CGFloat.greatestFiniteMagnitude)
                     )
-                    return CGSize(width: max(1, ceil(min(wrapped.width, fitW))), height: max(1, ceil(wrapped.height)))
+                    result = CGSize(width: max(1, ceil(min(wrapped.width, fitW))), height: max(1, ceil(wrapped.height)))
+                } else {
+                    result = CGSize(width: fitW, height: max(1, ceil(unconstrained.height)))
                 }
-                return CGSize(width: fitW, height: max(1, ceil(unconstrained.height)))
+            } else {
+                result = CGSize(width: naturalW, height: max(1, ceil(unconstrained.height)))
             }
-            return CGSize(width: naturalW, height: max(1, ceil(unconstrained.height)))
-        }
-
-        if let maxW {
+        } else if let maxW {
             let size = uiView.sizeThatFits(
                 CGSize(width: maxW, height: CGFloat.greatestFiniteMagnitude)
             )
-            return CGSize(width: maxW, height: max(1, ceil(size.height)))
+            result = CGSize(width: maxW, height: max(1, ceil(size.height)))
+        } else {
+            let natural = uiView.sizeThatFits(
+                CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            )
+            result = CGSize(width: max(1, ceil(natural.width)), height: max(1, ceil(natural.height)))
         }
 
-        let natural = uiView.sizeThatFits(
-            CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        )
-        return CGSize(width: max(1, ceil(natural.width)), height: max(1, ceil(natural.height)))
+        if let textId {
+            context.coordinator.cachedSize = CachedSize(
+                textId: textId,
+                widthKey: widthKey,
+                hugWidth: hugWidth,
+                size: result
+            )
+        }
+        return result
+    }
+
+    struct CachedSize {
+        let textId: ObjectIdentifier
+        let widthKey: CGFloat
+        let hugWidth: Bool
+        let size: CGSize
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var lastApplied: NSAttributedString?
+        var cachedSize: CachedSize?
         var onQuote: ((String) -> Void)?
 
         init(onQuote: ((String) -> Void)?) {
