@@ -522,6 +522,55 @@ final class HubClient: @unchecked Sendable {
         _ = try await performData(req, authenticated: true)
     }
 
+    // MARK: - Persistent Memories
+
+    func fetchMemories(query: String? = nil, scope: String = "all", limit: Int = 100) async throws -> MemoriesResponse {
+        var items = [
+            URLQueryItem(name: "scope", value: scope),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        if let q = query?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+            items.append(URLQueryItem(name: "q", value: q))
+        }
+        let req = try makeRequest(path: "/api/memories", queryItems: items)
+        return try await performDecode(MemoriesResponse.self, req)
+    }
+
+    func createMemory(content: String, scope: String = "global", tags: [String] = [], pinned: Bool = false) async throws -> MemoryMutationResponse {
+        let body: [String: Any] = [
+            "content": content,
+            "scope": scope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "global" : scope.trimmingCharacters(in: .whitespacesAndNewlines),
+            "tags": tags,
+            "pinned": pinned,
+            "source": "ios",
+        ]
+        let req = try makeRequest(path: "/api/memories", method: "POST", jsonBody: body)
+        return try await performDecode(MemoryMutationResponse.self, req)
+    }
+
+    func updateMemory(
+        id: String,
+        content: String? = nil,
+        scope: String? = nil,
+        tags: [String]? = nil,
+        pinned: Bool? = nil
+    ) async throws -> MemoryMutationResponse {
+        var body: [String: Any] = [:]
+        if let content { body["content"] = content }
+        if let scope { body["scope"] = scope }
+        if let tags { body["tags"] = tags }
+        if let pinned { body["pinned"] = pinned }
+        let encoded = Self.encodePathSegment(id)
+        let req = try makeRequest(path: "/api/memories/\(encoded)", method: "PATCH", jsonBody: body)
+        return try await performDecode(MemoryMutationResponse.self, req)
+    }
+
+    func deleteMemory(id: String) async throws {
+        let encoded = Self.encodePathSegment(id)
+        let req = try makeRequest(path: "/api/memories/\(encoded)", method: "DELETE")
+        _ = try await performData(req, authenticated: true)
+    }
+
     // MARK: - Legacy iOS Import
 
     func importLegacyIOS(payloadData: Data) async throws -> ImportIOSResponse {

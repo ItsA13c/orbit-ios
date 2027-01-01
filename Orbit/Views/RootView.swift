@@ -1,10 +1,11 @@
 import SwiftUI
 import PhotosUI
 
-private enum DrawerDragState: Equatable {
-    case idle
-    case opening(CGFloat)
-    case closing(CGFloat)
+private enum DrawerDragMode {
+    case undecided
+    case opening
+    case closing
+    case ignored
 }
 
 private final class ScrollMetrics {
@@ -27,23 +28,19 @@ struct RootView: View {
     @State private var isUserDragging = false
     @State private var scrollMetrics = ScrollMetrics()
     @State private var bottomDockHeight: CGFloat = 108
-    @GestureState private var drawerDrag: DrawerDragState = .idle
+    @State private var drawerOffsetOverride: CGFloat? = nil
+    @State private var drawerDragMode: DrawerDragMode = .undecided
     @FocusState private var composerFocused: Bool
 
-    private var isOpeningDrag: Bool {
-        if case .opening = drawerDrag { return true }
-        return false
+    private var isDraggingDrawer: Bool {
+        drawerOffsetOverride != nil
     }
 
     private func drawerOffset(width: CGFloat) -> CGFloat {
-        switch drawerDrag {
-        case .opening(let dx):
-            return min(0, -width + max(0, dx))
-        case .closing(let dx):
-            return max(-width, min(0, dx))
-        case .idle:
-            return store.showDrawer ? 0 : -width
+        if let override = drawerOffsetOverride {
+            return override
         }
+        return store.showDrawer ? 0 : -width
     }
 
     private func drawerBackdropProgress(width: CGFloat) -> CGFloat {
@@ -61,47 +58,76 @@ struct RootView: View {
     }
 
     private func drawerGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 14, coordinateSpace: .global)
-            .updating($drawerDrag) { value, state, _ in
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                if store.showDrawer {
-                    guard abs(dx) > abs(dy) * 1.15 else { return }
-                    if dx < 0 {
-                        state = .closing(dx)
+
+                if drawerDragMode == .undecided {
+                    if store.showDrawer {
+                        if abs(dx) > abs(dy) * 1.15 && dx < 0 {
+                            drawerDragMode = .closing
+                        } else if abs(dy) > abs(dx) {
+                            drawerDragMode = .ignored
+                            return
+                        } else {
+                            return
+                        }
+                    } else if canSwipeOpenDrawer && value.startLocation.x <= 14 && dx > 0 && abs(dx) > abs(dy) * 1.8 {
+                        drawerDragMode = .opening
+                        composerFocused = false
+                    } else {
+                        if abs(dy) > 8 || value.startLocation.x > 14 {
+                            drawerDragMode = .ignored
+                        }
+                        return
                     }
-                } else if canSwipeOpenDrawer && value.startLocation.x <= 14 && dx > 0 && abs(dx) > abs(dy) * 1.8 {
-                    state = .opening(dx)
                 }
-            }
-            .onChanged { value in
-                if canSwipeOpenDrawer
-                    && value.startLocation.x <= 14
-                    && value.translation.width > 14
-                    && abs(value.translation.width) > abs(value.translation.height) * 1.8
-                {
-                    composerFocused = false
+
+                guard drawerDragMode == .opening || drawerDragMode == .closing else { return }
+
+                let targetOffset: CGFloat = drawerDragMode == .opening
+                    ? min(0, -width + max(0, dx))
+                    : max(-width, min(0, dx))
+
+                var txn = Transaction()
+                txn.disablesAnimations = true
+                withTransaction(txn) {
+                    drawerOffsetOverride = targetOffset
                 }
             }
             .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                let predicted = value.predictedEndTranslation.width
+                let mode = drawerDragMode
+                drawerDragMode = .undecided
 
-                if store.showDrawer {
-                    guard abs(dx) > abs(dy) * 1.15 else { return }
-                    if dx < -width * 0.28 || predicted < -width * 0.45 {
+                guard mode == .opening || mode == .closing else {
+                    if drawerOffsetOverride != nil {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                            store.showDrawer = false
+                            drawerOffsetOverride = nil
                         }
                     }
-                } else if canSwipeOpenDrawer && value.startLocation.x <= 14 && abs(dx) > abs(dy) * 1.8 {
-                    if dx > width * 0.30 || predicted > width * 0.50 {
-                        composerFocused = false
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                            store.showDrawer = true
-                        }
-                    }
+                    return
+                }
+
+                let dx = value.translation.width
+                let predicted = value.predictedEndTranslation.width
+                let currentOffset = drawerOffsetOverride ?? (store.showDrawer ? 0 : -width)
+                let shouldOpen: Bool
+                if mode == .opening {
+                    shouldOpen = currentOffset >= -width * 0.55 || dx > width * 0.30 || predicted > width * 0.50
+                } else {
+                    shouldOpen = !(currentOffset <= -width * 0.35 || dx < -width * 0.28 || predicted < -width * 0.45)
+                }
+
+                if shouldOpen {
+                    composerFocused = false
+                }
+
+                // Clear the drag override and commit the target drawer state in the same animated
+                // transaction so SwiftUI animates from the exact release position instead of jumping.
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                    store.showDrawer = shouldOpen
+                    drawerOffsetOverride = nil
                 }
             }
     }
@@ -209,7 +235,7 @@ struct RootView: View {
                 }
 
                 // Drawer backdrop (tracks interactive swipe opacity)
-                if store.showDrawer || isOpeningDrag {
+                if store.showDrawer || isDraggingDrawer {
                     Color.black.opacity(backdropAlpha)
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
@@ -224,7 +250,7 @@ struct RootView: View {
                 // Slide-over sidebar drawer (stays mounted for instant 120fps edge swipe)
                 SidebarDrawer(code: store.code)
                     .offset(x: drawerOffset(width: drawerWidth))
-                    .opacity(store.showDrawer || isOpeningDrag ? 1 : 0)
+                    .opacity(store.showDrawer || isDraggingDrawer ? 1 : 0)
                     .allowsHitTesting(store.showDrawer)
                     .accessibilityHidden(!store.showDrawer)
                     .zIndex(30)
@@ -934,6 +960,10 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
         case .mcpServers:
             MCPServersView()
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        case .memories:
+            MemoriesView()
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         case .settings:

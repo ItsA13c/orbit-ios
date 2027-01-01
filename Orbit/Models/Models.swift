@@ -724,3 +724,25 @@ struct LocalPreferences: Codable, Equatable {
         defaultMCPEnabled = try c.decodeIfPresent(Bool.self, forKey: .defaultMCPEnabled) ?? true
     }
 }
+
+struct MemoryItem: Identifiable, Codable, Equatable, Sendable {
+    var id: String
+    var content: String
+    var scope: String
+    var tags: [String]
+    var pinned: Bool
+    var source: String
+    var createdAt: Double?
+    var updatedAt: Double?
+}
+
+struct MemoriesResponse: Codable, Sendable {
+    var memories: [MemoryItem]
+    var total: Int?
+}
+
+struct MemoryMutationResponse: Codable, Sendable {
+    var ok: Bool?
+    var deduplicated: Bool?
+    var memory: MemoryItem?
+}

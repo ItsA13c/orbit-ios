@@ -6,6 +6,7 @@ enum ActiveSheet: Identifiable, Equatable {
     case modelPicker
     case chatSettings
     case mcpServers
+    case memories
     case settings
     case editMessage(ChatMessage)
 
@@ -14,6 +15,7 @@ enum ActiveSheet: Identifiable, Equatable {
         case .modelPicker: return "modelPicker"
         case .chatSettings: return "chatSettings"
         case .mcpServers: return "mcpServers"
+        case .memories: return "memories"
         case .settings: return "settings"
         case .editMessage(let msg): return "editMessage:\(msg.id)"
         }
@@ -46,6 +48,8 @@ final class AppStore: ObservableObject {
     @Published var currentConversation: ConversationDetail?
     @Published var models: [HubModel] = []
     @Published var mcpServers: [MCPServerConfig] = []
+    @Published var memories: [MemoryItem] = []
+    @Published var memoryTotal: Int = 0
     @Published var globalSystemPrompt: String = ""
     @Published var hubDefaultProviderId: String?
     @Published var hubDefaultModelId: String?
@@ -357,6 +361,8 @@ final class AppStore: ObservableObject {
         currentConversation = nil
         models = []
         mcpServers = []
+        memories = []
+        memoryTotal = 0
         globalSystemPrompt = ""
         isAuthenticated = false
         rootMode = .chat
@@ -377,8 +383,9 @@ final class AppStore: ObservableObject {
         async let m: Void = refreshModels()
         async let s: Void = refreshSettings()
         async let p: Void = refreshMCPServers()
+        async let mem: Void = refreshMemories()
         async let r: Void = code.refreshRunners(silent: true)
-        _ = await (c, m, s, p, r)
+        _ = await (c, m, s, p, mem, r)
     }
 
     func refreshConversations() async {
@@ -773,6 +780,68 @@ final class AppStore: ObservableObject {
             } catch {
                 errorBanner = error.localizedDescription
                 await refreshMCPServers()
+            }
+        }
+    }
+
+    // MARK: - Persistent Memories (Hub-backed)
+
+    func refreshMemories(query: String? = nil) async {
+        guard isAuthenticated, !isDemoMode else { return }
+        do {
+            let res = try await hub.fetchMemories(query: query)
+            memories = res.memories
+            if let total = res.total {
+                memoryTotal = total
+            } else if (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                memoryTotal = res.memories.count
+            }
+        } catch {
+            // ignore non-fatal during background refresh
+        }
+    }
+
+    func addMemory(content: String, scope: String = "global", tags: [String] = [], pinned: Bool = false) async throws {
+        guard !isDemoMode else { return }
+        _ = try await hub.createMemory(content: content, scope: scope, tags: tags, pinned: pinned)
+        await refreshMemories()
+    }
+
+    func updateMemory(id: String, content: String, scope: String, tags: [String], pinned: Bool) async throws {
+        guard !isDemoMode else { return }
+        _ = try await hub.updateMemory(id: id, content: content, scope: scope, tags: tags, pinned: pinned)
+        await refreshMemories()
+    }
+
+    func togglePinMemory(_ id: String) {
+        guard let idx = memories.firstIndex(where: { $0.id == id }) else { return }
+        let previous = memories[idx].pinned
+        memories[idx].pinned = !previous
+        memories.sort { a, b in
+            if a.pinned != b.pinned { return a.pinned && !b.pinned }
+            return (a.updatedAt ?? 0) > (b.updatedAt ?? 0)
+        }
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                _ = try await hub.updateMemory(id: id, pinned: !previous)
+            } catch {
+                errorBanner = error.localizedDescription
+                await refreshMemories()
+            }
+        }
+    }
+
+    func deleteMemory(_ id: String) {
+        memories.removeAll { $0.id == id }
+        memoryTotal = max(0, memoryTotal - 1)
+        guard !isDemoMode else { return }
+        Task {
+            do {
+                try await hub.deleteMemory(id: id)
+            } catch {
+                errorBanner = error.localizedDescription
+                await refreshMemories()
             }
         }
     }

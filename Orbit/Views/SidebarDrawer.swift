@@ -74,6 +74,16 @@ struct SidebarDrawer: View {
                     store.activeSheet = .mcpServers
                 }
 
+                drawerRow(
+                    icon: "brain.head.profile",
+                    title: "Memories",
+                    trailing: store.memoryTotal > 0 ? "\(store.memoryTotal)" : nil,
+                    trailingColor: OrbitColors.tertiaryText(scheme)
+                ) {
+                    store.showDrawer = false
+                    store.activeSheet = .memories
+                }
+
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if !pinnedChats.isEmpty {

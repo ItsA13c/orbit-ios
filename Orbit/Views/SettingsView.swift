@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
     @State private var signingOut = false
     @State private var showMCPServers = false
+    @State private var showMemories = false
 
     private var appVersionLabel: String {
         let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
@@ -88,6 +89,17 @@ struct SettingsView: View {
                             detailColor: store.activeMCPServerCount > 0 ? OrbitColors.green : OrbitColors.tertiaryText(scheme)
                         ) {
                             showMCPServers = true
+                        }
+
+                        divider
+
+                        navButton(
+                            icon: "brain.head.profile",
+                            title: "Memories",
+                            detail: "\(store.memoryTotal) saved",
+                            detailColor: store.memoryTotal > 0 ? OrbitColors.secondaryText(scheme) : OrbitColors.tertiaryText(scheme)
+                        ) {
+                            showMemories = true
                         }
                     }
                     .orbitCard(cornerRadius: 16)
@@ -265,6 +277,11 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showMCPServers) {
                 MCPServersView()
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showMemories) {
+                MemoriesView()
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
